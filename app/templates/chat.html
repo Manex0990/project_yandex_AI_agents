@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Чат — Yandex AI Agents{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Чат с консультантом</h1>
+        <p class="page-subtitle">Спросите о правилах приёма, минимальных баллах ЕГЭ, олимпиадах или стоимости обучения.</p>
+    </div>
+    <button type="button" id="new-chat-btn" class="btn btn-secondary">Новый диалог</button>
+</div>
+
+<div class="chat-workspace">
+    <section class="card chat-panel" aria-label="Окно диалога">
+        <div id="messages" class="messages">
+            {% if messages %}
+                {% for msg in messages %}
+                    <div class="message {{ msg.role }}">
+                        <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
+                        <p>{{ msg.text }}</p>
+                    </div>
+                {% endfor %}
+            {% else %}
+                <div id="chat-empty-state" class="empty-box">
+                    <p class="empty">Диалог пока пуст. Задайте первый вопрос ниже.</p>
+                </div>
+            {% endif %}
+        </div>
+
+        <form id="chat-form" class="chat-form" action="/chat/send" method="post">
+            <input type="hidden" id="session-id" name="session_id" value="">
+            <input
+                type="text"
+                id="message-input"
+                name="message"
+                placeholder="Например: Какие ЕГЭ нужны на программную инженерию в ИТМО?"
+                autocomplete="off"
+                required
+            >
+            <button type="submit" id="send-btn" class="btn btn-primary">Отправить</button>
+        </form>
+        <p class="form-hint">Ответы формируются по официальным документам приёмных комиссий. Проверяйте ссылки справа.</p>
+    </section>
+
+    <aside class="card sources-panel" aria-label="Источники ответа">
+        <div class="panel-header">
+            <h2>Источники ответа</h2>
+            <span class="panel-tag">Документы</span>
+        </div>
+        <div id="sources" class="sources">
+            {% if sources %}
+                {% for src in sources %}
+                    <div class="source">
+                        <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer">
+                            {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
+                        </a>
+                    </div>
+                {% endfor %}
+            {% else %}
+                <p class="empty">Данных нет</p>
+            {% endif %}
+        </div>
+    </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Портфель абитуриента — Yandex AI Agents{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Портфель абитуриента</h1>
+        <p class="page-subtitle">Ваши баллы ЕГЭ, предпочтения по городу и индивидуальные достижения для точного подбора.</p>
+    </div>
+</div>
+
+<div class="portfolio-grid">
+    <section class="card widget-card">
+        <div class="widget-header">
+            <h2>Баллы ЕГЭ</h2>
+            <span class="status-pill">Экзамены</span>
+        </div>
+        {% if portfolio.ege_scores %}
+            <ul class="score-list">
+                {% for subject, score in portfolio.ege_scores.items() %}
+                    <li>
+                        <span>{{ subject }}</span>
+                        <strong>{{ score }}</strong>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="empty">Данных нет</p>
+        {% endif %}
+    </section>
+
+    <section class="card widget-card">
+        <div class="widget-header">
+            <h2>Параметры поиска</h2>
+            <span class="status-pill">Условия</span>
+        </div>
+        <div class="param-row">
+            <span class="param-label">Город обучения</span>
+            {% if portfolio.city %}
+                <strong class="param-value">{{ portfolio.city }}</strong>
+            {% else %}
+                <span class="empty">Данных нет</span>
+            {% endif %}
+        </div>
+        <div class="param-row">
+            <span class="param-label">Форма финансирования</span>
+            {% if portfolio.budget is none %}
+                <span class="empty">Данных нет</span>
+            {% elif portfolio.budget %}
+                <strong class="param-value">Только бюджет</strong>
+            {% else %}
+                <strong class="param-value">Бюджет и платное</strong>
+            {% endif %}
+        </div>
+    </section>
+
+    <section class="card widget-card widget-wide">
+        <div class="widget-header">
+            <h2>Индивидуальные достижения</h2>
+            <span class="status-pill">Бонусные баллы</span>
+        </div>
+        {% if portfolio.achievements %}
+            <ul class="tag-list">
+                {% for item in portfolio.achievements %}
+                    <li class="tag-item">{{ item }}</li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="empty">Данных нет</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

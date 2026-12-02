@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}Программы — Yandex AI Agents{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Подбор образовательных программ</h1>
+        <p class="page-subtitle">Демо-данные. Программы отсортированы от надёжных к амбициозным.</p>
+    </div>
+</div>
+
+{% if programs %}
+    <div class="programs-list">
+        {% for program in programs %}
+            <article class="card program-card" data-category="{{ program.category }}">
+                <div class="program-top">
+                    <div>
+                        <span class="university-name">{{ program.university }}</span>
+                        <h2>{{ program.name }}</h2>
+                    </div>
+                    <span class="category-badge badge-{{ program.category }}">
+                        {% if program.category == 'reliable' %}Надёжная
+                        {% elif program.category == 'medium' %}Средняя
+                        {% else %}Амбициозная{% endif %}
+                    </span>
+                </div>
+
+                <div class="program-metrics">
+                    <div class="metric">
+                        <span class="metric-label">Оценка шанса</span>
+                        {% if program.chance %}
+                            <strong class="metric-value">{{ program.chance }}</strong>
+                            <span class="metric-note">ориентир по статистике, не гарантия</span>
+                        {% else %}
+                            <span class="empty">Данных нет</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="metric">
+                        <span class="metric-label">Стоимость в год</span>
+                        {% if program.cost is not none %}
+                            <strong class="metric-value">{{ program.cost }} ₽</strong>
+                            <span class="metric-note">договорная основа</span>
+                        {% else %}
+                            <span class="empty">Данных нет</span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="program-actions">
+                    <a href="{{ program.url or '#' }}" class="btn btn-outline">Подробнее</a>
+                </div>
+            </article>
+        {% endfor %}
+    </div>
+{% else %}
+    <div class="card">
+        <p class="empty">Данных нет</p>
+    </div>
+{% endif %}
+{% endblock %}
