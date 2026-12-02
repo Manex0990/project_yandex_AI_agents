@@ -4,7 +4,7 @@
 > переименовывать: на них завязаны промпты, тесты и ТЗ всех троих участников.
 > Новое имя модуля или зависимость — сначала запись в docs/DECISIONS.md, потом
 > строка здесь. Владелец файла — Арсений; правки — только по ТЗ с записью
-> в docs/DECISIONS.md. Обновлён: 2026-12-03 (каркас репозитория — D-18).
+> в docs/DECISIONS.md. Обновлён: 2026-12-03 (каркас — D-18, config.py — D-19).
 
 ## 1. Термины
 
@@ -73,6 +73,7 @@
 | app/templates/ | Jinja2-шаблоны (Юля): base.html, chat.html, health.html, portfolio.html, programs.html, program_card.html |
 | app/static/ | статика интерфейса (Юля): css/style.css, js/main.js — чат без перезагрузки страницы |
 | app/orchestrator.py | цикл Подборщик ↔ Юрист через exchange/ (максимум 3 раунда, D-09) |
+| app/config.py | лимиты и таймауты цикла агентов и вызовов модели (D-19); секреты — в .env, не здесь |
 | app/mcp_server.py | собственный MCP-сервер (stdio) с find_programs, calc_score, rank_chances |
 | app/providers/yandex.py, app/providers/embeddings.py | клиенты Yandex AI Studio: чатные модели и Text Embeddings v2 |
 | tests/ | файлы тестов по буквам реестра: test_r_corpus.py (R), test_c_catalog.py (C), test_a_agents.py (A), test_w_web.py (W), test_m_memory.py (M), test_s_security.py (S); фикстуры — tests/fixtures/ |
