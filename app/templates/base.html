@@ -7,9 +7,9 @@
     <script>
         (function () {
             const saved = localStorage.getItem("theme");
-            const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-            const theme = saved || (prefersDark ? "dark" : "light");
-            document.documentElement.setAttribute("data-theme", theme);
+            if (saved === "dark" || saved === "light") {
+                document.documentElement.setAttribute("data-theme", saved);
+            }
         })();
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -18,19 +18,45 @@
     <header class="site-header">
         <div class="container header-inner">
             <a href="/chat" class="brand">
-                <span class="brand-badge">AI</span>
+                <span class="brand-mark" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                        <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+                        <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+                    </svg>
+                </span>
                 <span>Навигатор абитуриента</span>
             </a>
-            <div class="header-controls">
-                <nav class="main-nav" aria-label="Основная навигация">
-                    <a href="/chat" class="nav-link {% if request.path.startswith('/chat') %}active{% endif %}">Чат</a>
-                    <a href="/portfolio" class="nav-link {% if request.path.startswith('/portfolio') %}active{% endif %}">Портфель</a>
-                    <a href="/programs" class="nav-link {% if request.path.startswith('/programs') %}active{% endif %}">Программы</a>
-                </nav>
-                <button type="button" id="theme-toggle" class="btn-icon" aria-label="Переключить тему" title="Переключить тему">
-                    <span id="theme-icon">🌙</span>
-                </button>
-            </div>
+
+            <nav class="main-nav" aria-label="Основная навигация">
+                <a href="/chat"
+                   class="nav-link {% if request.path == '/chat' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <span>Чат</span>
+                </a>
+                <a href="/portfolio"
+                   class="nav-link {% if request.path == '/portfolio' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                        <circle cx="12" cy="7" r="4"/>
+                    </svg>
+                    <span>Портфель</span>
+                </a>
+                <a href="/programs"
+                   class="nav-link {% if request.path == '/programs' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/>
+                        <path d="M7 9h10M7 13h6"/>
+                    </svg>
+                    <span>Программы</span>
+                </a>
+            </nav>
+
+            <button type="button" id="theme-toggle" class="theme-pill">
+                <span class="theme-dot" aria-hidden="true"></span>
+                <span id="theme-label">Светлая</span>
+            </button>
         </div>
     </header>
 
@@ -41,7 +67,7 @@
     <footer class="site-footer">
         <div class="container footer-inner">
             <span>Yandex AI Agents &copy; 2026</span>
-            <span class="footer-note">Мультиагентный помощник по правилам приёма в вузы</span>
+            <span>Навигация по официальным правилам приёма в вузы</span>
         </div>
     </footer>
 

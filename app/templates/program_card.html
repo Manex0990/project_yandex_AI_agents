@@ -1,0 +1,54 @@
+<article class="bento-card">
+    <div class="program-top">
+        <div>
+            <div class="program-meta-line">
+                <span class="card-index">0{{ index }}</span>
+                <span class="university-name">{{ program.university }}</span>
+            </div>
+            <h2>{{ program.name }}</h2>
+        </div>
+
+        {% if program.category == 'reliable' %}
+            <span class="category-badge badge-reliable">Надёжная</span>
+        {% elif program.category == 'medium' %}
+            <span class="category-badge badge-medium">Средняя</span>
+        {% else %}
+            <span class="category-badge badge-ambitious">Амбициозная</span>
+        {% endif %}
+    </div>
+
+    <div class="program-metrics">
+        <div class="metric">
+            <span class="metric-label">Оценка шанса</span>
+            {% if program.chance %}
+                <strong class="metric-value">{{ program.chance }}</strong>
+                <span class="metric-note">ориентир по статистике, не гарантия</span>
+            {% else %}
+                <span class="empty">Данных нет</span>
+            {% endif %}
+        </div>
+
+        <div class="metric">
+            <span class="metric-label">Стоимость в год</span>
+            {% if program.cost is not none %}
+                <strong class="metric-value">{{ program.cost }} ₽</strong>
+                <span class="metric-note">договорная основа</span>
+            {% else %}
+                <span class="empty">Данных нет</span>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="program-actions">
+        {% if program.url %}
+            <a href="{{ program.url }}" class="btn btn-pill-outline" target="_blank" rel="noopener noreferrer">
+                <span>Подробнее</span>
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 17L17 7M7 7h10v10"/>
+                </svg>
+            </a>
+        {% else %}
+            <span class="empty">Ссылка не указана</span>
+        {% endif %}
+    </div>
+</article>

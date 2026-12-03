@@ -1,28 +1,45 @@
 {% extends "base.html" %}
-
-{% block title %}Портфель абитуриента — Yandex AI Agents{% endblock %}
+{% block title %}Портфель абитуриента — Навигатор абитуриента{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<section class="editorial-header">
     <div>
-        <h1>Портфель абитуриента</h1>
-        <p class="page-subtitle">Ваши баллы ЕГЭ, предпочтения по городу и индивидуальные достижения для точного подбора.</p>
+        <span class="eyebrow">Профиль абитуриента</span>
+        <h1>Ваш <span class="title-accent">портфель</span></h1>
+    </div>
+    <div class="editorial-actions">
+        <p class="lead-text">Ваши баллы ЕГЭ, предпочтения по городу и достижения для расчёта шансов поступления.</p>
+        <span class="demo-pill">Демо-данные</span>
+    </div>
+</section>
+
+<div class="visual-card visual-banner programs-hero">
+    <img src="{{ url_for('static', filename='imgs/portfolio-banner.jpg') }}" alt="Портфель абитуриента">
+    <div class="visual-overlay">
+        <span class="visual-badge">Профиль</span>
+        <p>Персональная траектория поступления на 2026/27 учебный год</p>
     </div>
 </div>
 
-<div class="portfolio-grid">
-    <section class="card widget-card">
-        <div class="widget-header">
-            <h2>Баллы ЕГЭ</h2>
-            <span class="status-pill">Экзамены</span>
+<div class="bento-portfolio">
+    <section class="bento-card">
+        <div class="card-top-row">
+            <span class="card-index">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 11l3 3L22 4"/>
+                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                </svg>
+                <span>Экзамены</span>
+            </span>
         </div>
+        <h2>Баллы ЕГЭ</h2>
         {% if portfolio.ege_scores %}
             <ul class="score-list">
                 {% for subject, score in portfolio.ege_scores.items() %}
-                    <li>
-                        <span>{{ subject }}</span>
-                        <strong>{{ score }}</strong>
-                    </li>
+                <li>
+                    <span>{{ subject }}</span>
+                    <strong>{{ score }}</strong>
+                </li>
                 {% endfor %}
             </ul>
         {% else %}
@@ -30,40 +47,52 @@
         {% endif %}
     </section>
 
-    <section class="card widget-card">
-        <div class="widget-header">
-            <h2>Параметры поиска</h2>
-            <span class="status-pill">Условия</span>
+    <section class="bento-card">
+        <div class="card-top-row">
+            <span class="card-index">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+                <span>Условия</span>
+            </span>
         </div>
+        <h2>Параметры поиска</h2>
         <div class="param-row">
             <span class="param-label">Город обучения</span>
             {% if portfolio.city %}
-                <strong class="param-value">{{ portfolio.city }}</strong>
+                <strong>{{ portfolio.city }}</strong>
             {% else %}
                 <span class="empty">Данных нет</span>
             {% endif %}
         </div>
         <div class="param-row">
-            <span class="param-label">Форма финансирования</span>
+            <span class="param-label">Финансирование</span>
             {% if portfolio.budget is none %}
                 <span class="empty">Данных нет</span>
             {% elif portfolio.budget %}
-                <strong class="param-value">Только бюджет</strong>
+                <strong>Только бюджет</strong>
             {% else %}
-                <strong class="param-value">Бюджет и платное</strong>
+                <strong>Бюджет и платное</strong>
             {% endif %}
         </div>
     </section>
 
-    <section class="card widget-card widget-wide">
-        <div class="widget-header">
-            <h2>Индивидуальные достижения</h2>
-            <span class="status-pill">Бонусные баллы</span>
+    <section class="bento-card bento-wide">
+        <div class="card-top-row">
+            <span class="card-index">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="8" r="6"/>
+                    <path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/>
+                </svg>
+                <span>Бонусные баллы</span>
+            </span>
         </div>
+        <h2>Индивидуальные достижения</h2>
         {% if portfolio.achievements %}
             <ul class="tag-list">
                 {% for item in portfolio.achievements %}
-                    <li class="tag-item">{{ item }}</li>
+                <li class="tag-item">{{ item }}</li>
                 {% endfor %}
             </ul>
         {% else %}

@@ -1,66 +1,91 @@
 {% extends "base.html" %}
-
-{% block title %}Чат — Yandex AI Agents{% endblock %}
+{% block title %}Чат — Навигатор абитуриента{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<section class="editorial-header">
     <div>
-        <h1>Чат с консультантом</h1>
-        <p class="page-subtitle">Спросите о правилах приёма, минимальных баллах ЕГЭ, олимпиадах или стоимости обучения.</p>
+        <span class="eyebrow">Консультант по приёму</span>
+        <h1>Чат с <span class="title-accent">ассистентом</span></h1>
     </div>
-    <button type="button" id="new-chat-btn" class="btn btn-secondary">Новый диалог</button>
-</div>
+    <div class="editorial-actions">
+        <p class="lead-text">Спросите о минимальных баллах ЕГЭ, учёте олимпиад, квотах или стоимости обучения.</p>
+        <button type="button" id="new-chat-btn" class="btn btn-pill-outline">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"/>
+            </svg>
+            <span>Новый диалог</span>
+        </button>
+    </div>
+</section>
 
-<div class="chat-workspace">
-    <section class="card chat-panel" aria-label="Окно диалога">
+<div class="bento-chat">
+    <section class="bento-card" aria-label="Окно диалога">
         <div id="messages" class="messages">
             {% if messages %}
                 {% for msg in messages %}
-                    <div class="message {{ msg.role }}">
-                        <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
-                        <p>{{ msg.text }}</p>
-                    </div>
+                <div class="message {{ msg.role }}">
+                    <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
+                    <p>{{ msg.text }}</p>
+                </div>
                 {% endfor %}
             {% else %}
                 <div id="chat-empty-state" class="empty-box">
-                    <p class="empty">Диалог пока пуст. Задайте первый вопрос ниже.</p>
+                    <span class="empty-index">00</span>
+                    <p class="empty">Диалог пока пуст. Сформулируйте ваш первый вопрос ниже.</p>
                 </div>
             {% endif %}
         </div>
 
-        <form id="chat-form" class="chat-form" action="/chat/send" method="post">
+            <form id="chat-form" class="chat-form" action="/chat/send" method="post">
+
             <input type="hidden" id="session-id" name="session_id" value="">
-            <input
-                type="text"
-                id="message-input"
-                name="message"
-                placeholder="Например: Какие ЕГЭ нужны на программную инженерию в ИТМО?"
-                autocomplete="off"
-                required
-            >
-            <button type="submit" id="send-btn" class="btn btn-primary">Отправить</button>
+            <input type="text" id="message-input" name="message"
+                   placeholder="Например: Какие льготы даёт победа во ВсОШ в ВШЭ?"
+                   autocomplete="off" required>
+            <button type="submit" id="send-btn" class="btn btn-pill-accent">
+                <span>Отправить</span>
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                </svg>
+            </button>
         </form>
-        <p class="form-hint">Ответы формируются по официальным документам приёмных комиссий. Проверяйте ссылки справа.</p>
+        <p class="form-hint">Каждый факт сверяется с официальными документами приёмных комиссий.</p>
     </section>
 
-    <aside class="card sources-panel" aria-label="Источники ответа">
-        <div class="panel-header">
-            <h2>Источники ответа</h2>
-            <span class="panel-tag">Документы</span>
+    <aside class="chat-sidebar">
+        <div class="visual-card">
+            <img src="{{ url_for('static', filename='imgs/chat-hero.jpg') }}" alt="Навигация по поступлению">
+            <div class="visual-overlay">
+                <span class="visual-badge">AI Guide</span>
+                <p>Подбор программ с опорой на приказы вузов</p>
+            </div>
         </div>
-        <div id="sources" class="sources">
-            {% if sources %}
-                {% for src in sources %}
+
+        <section class="bento-card" aria-labelledby="sources-heading">
+            <div class="card-top-row">
+                <span class="card-index">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    <span>Первоисточники</span>
+                </span>
+            </div>
+            <h2 id="sources-heading">Источники ответа</h2>
+            <div id="sources" class="sources">
+                {% if sources %}
+                    {% for src in sources %}
                     <div class="source">
-                        <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer">
+                        <a href="{{ src.url or '#' }}" target="_blank" rel="noopener noreferrer">
                             {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
                         </a>
                     </div>
-                {% endfor %}
-            {% else %}
-                <p class="empty">Данных нет</p>
-            {% endif %}
-        </div>
+                    {% endfor %}
+                {% else %}
+                    <p class="empty">Данных нет</p>
+                {% endif %}
+            </div>
+        </section>
     </aside>
 </div>
 {% endblock %}

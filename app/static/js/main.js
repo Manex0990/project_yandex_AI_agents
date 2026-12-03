@@ -1,11 +1,11 @@
 document.addEventListener("DOMContentLoaded", () => {
     // 1. Переключение светлой и тёмной темы
     const themeToggle = document.getElementById("theme-toggle");
-    const themeIcon = document.getElementById("theme-icon");
+    const themeLabel = document.getElementById("theme-label");
 
-    function updateThemeIcon(theme) {
-        if (themeIcon) {
-            themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
+    function updateThemeUI(theme) {
+        if (themeLabel) {
+            themeLabel.textContent = theme === "dark" ? "Тёмная" : "Светлая";
         }
         if (themeToggle) {
             themeToggle.title = theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему";
@@ -13,7 +13,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const initialTheme = document.documentElement.getAttribute("data-theme") || "light";
-    updateThemeIcon(initialTheme);
+    updateThemeUI(initialTheme);
 
     if (themeToggle) {
         themeToggle.addEventListener("click", () => {
@@ -21,7 +21,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const next = current === "dark" ? "light" : "dark";
             document.documentElement.setAttribute("data-theme", next);
             localStorage.setItem("theme", next);
-            updateThemeIcon(next);
+            updateThemeUI(next);
         });
     }
 
@@ -100,10 +100,15 @@ document.addEventListener("DOMContentLoaded", () => {
         emptyBox.id = "chat-empty-state";
         emptyBox.className = "empty-box";
 
+        const emptyIdx = document.createElement("span");
+        emptyIdx.className = "empty-index";
+        emptyIdx.textContent = "00";
+
         const emptyText = document.createElement("p");
         emptyText.className = "empty";
         emptyText.textContent = "Начат новый диалог. Задайте первый вопрос ниже.";
 
+        emptyBox.appendChild(emptyIdx);
         emptyBox.appendChild(emptyText);
         messagesDiv.appendChild(emptyBox);
         renderSources([]);
