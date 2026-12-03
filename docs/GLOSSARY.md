@@ -16,7 +16,7 @@
 | MCP-сервер | собственный сервер проекта (режим stdio) с тремя инструментами: find_programs, calc_score, rank_chances |
 | каталог | data/catalog/programs.json — наша база программ с баллами и источниками |
 | корпус | data/corpus/ (raw + chunks) — официальные документы с текстовым слоем, по которым Юрист проверяет условия |
-| чанк | кусок документа, с которым работает поиск: чанк = страница PDF; длинная страница — два куска с одним номером страницы; у чанка метаданные doc_id, вуз, документ, страница |
+| чанк | кусок документа, с которым работает поиск: чанк соответствует пункту, подпункту или ненумерованному фрагменту; у чанка есть doc_id, вуз, документ и диапазон страниц PDF (D-21) |
 | RAG | поиск ответа по нашим документам: вопрос → нужные куски правил → модели вместе с указанием, откуда взято |
 | файл обмена | exchange/*.md — документ, через который Подборщик и Юрист переписываются (максимум 3 раунда) |
 | портфель | data/memory/portfolio.json — данные абитуриента: баллы ЕГЭ, индивидуальные достижения, олимпиады, льготы, бюджет, город, направление |
@@ -74,7 +74,6 @@
 | app/templates/ | Jinja2-шаблоны (Юля): base.html, chat.html, health.html, portfolio.html, programs.html, program_card.html |
 | app/static/ | статика интерфейса (Юля): css/style.css, js/main.js — чат без перезагрузки страницы |
 | app/orchestrator.py | цикл Подборщик ↔ Юрист через exchange/ (максимум 3 раунда, D-09) |
-| app/config.py | лимиты и таймауты цикла агентов и вызовов модели (D-19); секреты — в .env, не здесь |
 | app/mcp_server.py | собственный MCP-сервер (stdio) с find_programs, calc_score, rank_chances |
 | app/providers/yandex.py, app/providers/embeddings.py | клиенты Yandex AI Studio: чатные модели и Text Embeddings v2 |
 | tests/ | файлы тестов по буквам реестра: test_r_corpus.py (R), test_c_catalog.py (C), test_a_agents.py (A), test_w_web.py (W), test_m_memory.py (M), test_s_security.py (S); фикстуры — tests/fixtures/ |
