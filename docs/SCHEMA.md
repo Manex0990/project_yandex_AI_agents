@@ -98,6 +98,17 @@ LLM_API_KEY в логах.
 Ответ find_programs — JSON, у каждой программы — source-ссылка из каталога;
 приблизительные баллы запрещены: нет числа — нет записи.
 
+Формат B2.1 (D-22). `programs.json` — массив объектов. Поля верхнего уровня
+`university`, `raex_rank`, `program`, `direction`, `granularity`,
+`ege_subjects`, `score_basis`, `admissions` и `source`. Для программы
+также указываются `program_code` и тип конкурса, если известны.
+`program` равно `null` для `direction_group`.
+
+`admissions` содержит год → `budget` или `paid` → `average_score`,
+`enrolled`, `budget_places`, `tuition_rub_per_year` и `source`.
+У `average_score` всегда есть число и единица через `score_basis`.
+Для отсутствующей информации используются `null` или отсутствующий год.
+
 ## 7. Формат отказа «данных нет»
 
 Структурный отказ поиска (B1.5, ТЗ 2-2 Александра), который Юрист может
