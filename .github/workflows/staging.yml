@@ -1,0 +1,63 @@
+name: Flask staging
+
+on:
+  push:
+    branches: [julka]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flask-staging
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest ruff
+
+      - name: Run smoke tests
+        run: python -m pytest -q
+
+      - name: Check style
+        run: python -m ruff check app tests
+
+      - name: Deploy to VPS
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$STAGING_SSH_KEY" > "$RUNNER_TEMP/staging_key"
+          printf '%s\n' "$STAGING_KNOWN_HOSTS" > "$RUNNER_TEMP/staging_known_hosts"
+
+          git archive --format=tar.gz "$GITHUB_SHA" |
+            ssh -T -p "$STAGING_PORT" \
+              -i "$RUNNER_TEMP/staging_key" \
+              -o BatchMode=yes \
+              -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/staging_known_hosts" \
+              "deploy@$STAGING_HOST" \
+              "bash -c 'set -euo pipefail
+                archive=\$(mktemp)
+                trap \"rm -f -- \\\"\$archive\\\"\" EXIT
+                cat > \"\$archive\"
+                tar -xOzf \"\$archive\" scripts/deploy-staging.sh |
+                  bash -s -- \"\$archive\" \"$GITHUB_SHA\"
+              '"
