@@ -2,12 +2,13 @@ import hashlib
 import json
 import re
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 from shutil import copyfile
 
 from pypdf import PdfReader
 
-from scripts.split_pages import LONG_PAGE, split_corpus, split_page
+from scripts.split_pages import MAX_CHUNK, split_corpus, split_document
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,51 +68,84 @@ def test_extracted_text_matches_sources():
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
 
 
-def test_chunks_cover_registered_pages():
-    sources = (ROOT / "docs/SOURCES.md").read_text(encoding="utf-8")
-    records = raw_records(sources)
-    output = ROOT / "data/corpus/chunks/chunks.json"
-    pages = defaultdict(list)
-    for chunk in json.loads(output.read_text(encoding="utf-8")):
-        document = Path(chunk["document"])
-        assert chunk["doc_id"] == document.stem
-        assert chunk["university"] == document.stem.split(" — ", 1)[0]
-        assert chunk["university"]
-        assert isinstance(chunk["text"], str)
-        pages[document.name, chunk["page"]].append(chunk)
-
-    assert set(pages) == {
-        (name, page)
-        for name, (count, _) in records.items()
-        for page in range(1, count + 1)
+def test_chunks_reference_registered_documents():
+    records = raw_records((ROOT / "docs/SOURCES.md").read_text(encoding="utf-8"))
+    folder = ROOT / "data/corpus/chunks"
+    documents = defaultdict(list)
+    assert {file.stem for file in folder.glob("*.json")} == {
+        name.split(" — ", 1)[0] for name in records
     }
-    for chunks in pages.values():
-        text = "".join(chunk["text"] for chunk in chunks)
-        assert [chunk["part"] for chunk in chunks] == list(range(1, len(chunks) + 1))
-        assert len(chunks) == (2 if len(text) > LONG_PAGE else 1)
+    for file in folder.glob("*.json"):
+        for chunk in json.loads(file.read_text(encoding="utf-8")):
+            document = Path(chunk["document"])
+            assert chunk["doc_id"] == document.stem
+            assert chunk["university"] == file.stem == document.stem.split(" — ", 1)[0]
+            assert (
+                1
+                <= chunk["page_start"]
+                <= chunk["page_end"]
+                <= records[document.name][0]
+            )
+            assert chunk["text"]
+            assert len(chunk["text"]) <= MAX_CHUNK
+            documents[document.name].append(chunk)
+
+    assert set(documents) == set(records)
+    for chunks in documents.values():
+        for previous, current in pairwise(chunks):
+            assert previous["page_end"] <= current["page_start"]
+
+
+def test_numbered_section_continues_across_pages():
+    texts = [
+        "42.3. Условие применяется при наличии\n",
+        "подтверждающего документа.\n42.4. Исключения перечислены отдельно.\n",
+    ]
+    chunks = list(split_document(texts))
+    assert [(c["section"], c["page_start"], c["page_end"]) for c in chunks] == [
+        ("42.3", 1, 2),
+        ("42.4", 2, 2),
+    ]
+    assert "".join(c["text"] for c in chunks) == "".join(texts)
+
+
+def test_unnumbered_paragraphs_preserve_text():
+    texts = ["Первый абзац.\n\nВторой абзац\n", "", "продолжается.\n"]
+    chunks = list(split_document(texts))
+    assert [(c["section"], c["page_start"], c["page_end"]) for c in chunks] == [
+        (None, 1, 1),
+        (None, 1, 3),
+    ]
+    assert "".join(c["text"] for c in chunks) == "".join(texts)
+
+
+def test_long_appendix_keeps_text_without_treating_program_code_as_section():
+    text = "3. Приложение\n" + "09.03.01 Информатика\n" * 800
+    chunks = list(split_document([text]))
+    assert len(chunks) > 1
+    assert {chunk["section"] for chunk in chunks} == {"3"}
+    assert all(len(chunk["text"]) <= MAX_CHUNK for chunk in chunks)
+    assert "".join(chunk["text"] for chunk in chunks) == text
 
 
 def test_split_preserves_text_and_repeated_run(tmp_path):
-    long_page = "  текст страницы\n" * 500
-    parts = split_page(long_page)
-    assert len(parts) == 2
-    assert "".join(parts) == long_page
-    assert split_page("") == ("",)
-
     raw = tmp_path / "raw"
     raw.mkdir()
     document = raw / "ТУСУР — Итоги приёма 2025.pdf"
     copyfile(ROOT / "data/corpus/raw" / document.name, document)
-    output = tmp_path / "chunks/chunks.json"
+    output = tmp_path / "chunks"
     split_corpus(raw, output)
-    original = output.read_bytes()
-    modified = output.stat().st_mtime_ns
+    file = output / "ТУСУР.json"
+    original = file.read_bytes()
+    modified = file.stat().st_mtime_ns
     split_corpus(raw, output)
-    assert output.read_bytes() == original
-    assert output.stat().st_mtime_ns == modified
+    assert list(output.iterdir()) == [file]
+    assert file.read_bytes() == original
+    assert file.stat().st_mtime_ns == modified
 
     chunks = json.loads(original)
-    for number, page in enumerate(PdfReader(document).pages, 1):
-        assert "".join(
-            chunk["text"] for chunk in chunks if chunk["page"] == number
-        ) == (page.extract_text() or "")
+    pages = [page.extract_text() or "" for page in PdfReader(document).pages]
+    assert "".join(chunk["text"] for chunk in chunks) == "".join(pages)
+    for chunk in chunks:
+        start, end = chunk["page_start"], chunk["page_end"]
+        assert chunk["text"] in "".join(pages[start - 1 : end])
