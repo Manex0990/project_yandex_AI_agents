@@ -59,10 +59,16 @@ http://127.0.0.1:5000
 
 - **Smoke-тесты:** `make test`
 - **Проверка стиля:** `make check`
+- **Полная петля качества (ruff + pytest):** `make gate`
 
 для windows:
 - **Smoke-тесты:** `python -m pytest -q`
 - **Проверка стиля:** `python -m ruff check app tests`
+- **Полная петля качества (ruff + pytest):** `bash scripts/review_gate.sh`
+
+> **Перед коммитом / мержем:** всегда запускайте полную петлю качества
+> `make gate` — она проверит стиль (`ruff check`) и тесты (`pytest -q`)
+> последовательно и остановится при первой ошибке.
 
 ### Структура
 

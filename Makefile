@@ -1,4 +1,4 @@
-.PHONY: install run check test
+.PHONY: install run check test gate
 
 install:
 	pip install -r requirements.txt
@@ -11,3 +11,6 @@ check:
 
 test:
 	pytest -q
+
+gate:
+	bash scripts/review_gate.sh
