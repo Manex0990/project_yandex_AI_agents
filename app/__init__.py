@@ -14,8 +14,8 @@ def create_app():
     app.config["FLASK_SECRET_KEY"] = app.config.get("FLASK_SECRET_KEY", "dev-secret-key")
 
     # Регистрация blueprint'ов
-    from app.routes.health import health_bp
     from app.routes.chat import chat_bp
+    from app.routes.health import health_bp
     from app.routes.portfolio import portfolio_bp
     from app.routes.programs import programs_bp
 

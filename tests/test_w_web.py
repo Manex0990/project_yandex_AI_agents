@@ -1,7 +1,7 @@
 """Тесты W1.2: чат с источниками (ТЗ 2-1, B4.2)."""
 
-import sys
 import os
+import sys
 
 import pytest
 

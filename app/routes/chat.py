@@ -1,7 +1,7 @@
 """Эндпоинты чата: GET /chat, GET /chat/sessions и POST /chat/send."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from flask import Blueprint, jsonify, render_template, request
 
@@ -13,7 +13,7 @@ _sessions: dict[str, list[dict]] = {}
 
 def _list_sessions() -> list[dict]:
     """Список сессий для боковой панели."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     result = []
     for sid, messages in _sessions.items():
         first_user_text = ""
