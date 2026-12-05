@@ -1,7 +1,7 @@
 """Эндпоинты чата: GET /chat, GET /chat/sessions и POST /chat/send."""
 
 import uuid
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 
 from flask import Blueprint, jsonify, render_template, request
 
