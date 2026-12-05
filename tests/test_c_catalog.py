@@ -1,5 +1,7 @@
+import asyncio
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -77,3 +79,61 @@ def test_catalog_city_and_ege_have_separate_sources():
         assert isinstance(program["additional_entrance_exam"], bool)
         confirmed += 1
     assert confirmed == 79
+
+
+def test_find_programs_over_stdio():
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def check_catalog():
+        server = StdioServerParameters(
+            command=sys.executable, args=["-m", "app.mcp_server"], cwd=ROOT
+        )
+        async with (
+            asyncio.timeout(20),
+            stdio_client(server) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            tools = await session.list_tools()
+            assert [tool.name for tool in tools.tools] == ["find_programs"]
+
+            arguments = {
+                "city": " Санкт-Петербург ",
+                "direction": "01.03.01",
+                "funding": "budget",
+                "ege_subjects": ["Математика", "Русский язык", "Физика"],
+                "ege_year": 2026,
+            }
+            result = await session.call_tool("find_programs", arguments)
+            assert not result.is_error
+            assert result.structured_content["total"] == 1
+            (program,) = result.structured_content["programs"]
+            assert program["program"] == "Математика"
+            assert program["city"] == "Санкт-Петербург"
+            assert program["source"].startswith("https://abiturient.spbu.ru/")
+            assert program["ege_subjects_source"].endswith("VI_2026.pdf#page=1")
+            assert set(program["admissions"]["2024"]) == {"budget"}
+
+            for overrides in (
+                {"city": "Москва"},
+                {"ege_subjects": ["Математика", "Русский язык"]},
+                {"ege_year": 2025},
+                {"offset": 1},
+            ):
+                result = await session.call_tool("find_programs", arguments | overrides)
+                assert not result.is_error
+                assert result.structured_content == {
+                    "programs": [],
+                    "total": 1 if "offset" in overrides else 0,
+                }
+
+            result = await session.call_tool(
+                "find_programs", {"direction": "Академическое пение", "funding": "paid"}
+            )
+            assert not result.is_error
+            (program,) = result.structured_content["programs"]
+            assert set(program["admissions"]["2024"]) == {"paid"}
+            assert program["additional_entrance_exam"]
+
+    asyncio.run(check_catalog())
