@@ -6,9 +6,12 @@ from itertools import pairwise
 from pathlib import Path
 from shutil import copyfile
 
+import numpy as np
 from pypdf import PdfReader
 
-from app.search import BM25Index, build_bm25
+from app.providers.embeddings import DIMENSIONS
+from app.search import BM25Index, VectorIndex, build_bm25, embedding_inputs
+from scripts.build_index import check_embeddings, prepare_release, save_embedding_batch
 from scripts.split_pages import MAX_CHUNK, split_corpus, split_document
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +33,41 @@ def test_bm25_returns_expected_chunk_first():
     assert (first["page_start"], first["page_end"]) == (4, 5)
     assert first["score"] > 0
     assert index.search(" ") == []
+
+
+def test_embedding_verification_and_reuse(tmp_path):
+    model = "emb://folder/text-embeddings-v2-doc/latest"
+    chunk = {"text": "Индивидуальные достижения", "page_start": 3}
+    chunks = [chunk, dict(chunk, page_start=4)]
+    input_hashes = [key for key, _ in embedding_inputs(chunks, model)]
+    assert input_hashes[0] == input_hashes[1]
+    assert input_hashes[0] != next(embedding_inputs(chunks, model.replace("latest", "rc")))[0]
+    save_embedding_batch(tmp_path, [(input_hashes[0], np.ones(DIMENSIONS))])
+
+    assert check_embeddings(tmp_path, chunks, model, build=True) == 0
+    assert check_embeddings(tmp_path, chunks, model, build=False) == 0
+    assert check_embeddings(tmp_path, chunks[::-1], model, build=False) == 1
+    assert check_embeddings(
+        tmp_path, [dict(chunk, text="Другой текст")], model, build=False
+    ) == 1
+
+    release_path = tmp_path / "release"
+    assert prepare_release(tmp_path, chunks, release_path) == 0
+    assert check_embeddings(release_path, chunks, model, build=False) == 0
+    assert len(list(release_path.glob("batch-*"))) == 2
+
+    batch = next(tmp_path.glob("*.npy"))
+    np.save(batch, np.zeros((1, DIMENSIONS), dtype="<f4"), allow_pickle=False)
+    assert check_embeddings(tmp_path, chunks, model, build=False) == 1
+
+
+def test_vector_index_returns_matching_chunk_and_citation():
+    relevant = {"university": "МГУ", "document": "Правила приёма.pdf", "page_start": 3}
+    unrelated = dict(relevant, page_start=8)
+    matrix = np.eye(2, DIMENSIONS, dtype="<f4")
+    index = VectorIndex([unrelated, relevant], matrix, None, None)
+
+    assert index.search_vector(matrix[1], 1) == [dict(relevant, score=1.0)]
 
 
 def raw_records(sources):
