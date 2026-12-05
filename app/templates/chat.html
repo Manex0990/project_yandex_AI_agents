@@ -26,6 +26,29 @@
                 <div class="message {{ msg.role }}">
                     <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
                     <p>{{ msg.text }}</p>
+                    {% if msg.role == 'assistant' %}
+                        <div class="message-sources">
+                            <span class="message-sources-label">Источники ответа:</span>
+                            {% set msg_sources = msg.sources if msg.sources is defined else (sources if loop.last else []) %}
+                            {% if msg_sources %}
+                                <div class="message-sources-list">
+                                    {% for src in msg_sources %}
+                                    <a href="{{ src.url or '#' }}"
+                                       class="source-chip"
+                                       data-university="{{ src.university }}"
+                                       data-document="{{ src.document }}"
+                                       data-page="{{ src.page }}"
+                                       data-snippet="{{ src.snippet or '' }}"
+                                       {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
+                                        {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
+                                    </a>
+                                    {% endfor %}
+                                </div>
+                            {% else %}
+                                <span class="empty">Данных нет</span>
+                            {% endif %}
+                        </div>
+                    {% endif %}
                 </div>
                 {% endfor %}
             {% else %}
@@ -36,9 +59,8 @@
             {% endif %}
         </div>
 
-            <form id="chat-form" class="chat-form" action="/chat/send" method="post">
-
-            <input type="hidden" id="session-id" name="session_id" value="">
+        <form id="chat-form" class="chat-form" action="/chat/send" method="post">
+            <input type="hidden" id="session-id" name="session_id" value="{{ session_id or '' }}">
             <input type="text" id="message-input" name="message"
                    placeholder="Например: Какие льготы даёт победа во ВсОШ в ВШЭ?"
                    autocomplete="off" required>
@@ -76,7 +98,13 @@
                 {% if sources %}
                     {% for src in sources %}
                     <div class="source">
-                        <a href="{{ src.url or '#' }}" target="_blank" rel="noopener noreferrer">
+                        <a href="{{ src.url or '#' }}"
+                           class="source-link"
+                           data-university="{{ src.university }}"
+                           data-document="{{ src.document }}"
+                           data-page="{{ src.page }}"
+                           data-snippet="{{ src.snippet or '' }}"
+                           {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
                             {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
                         </a>
                     </div>
@@ -86,6 +114,44 @@
                 {% endif %}
             </div>
         </section>
+
+        <section class="bento-card" aria-labelledby="history-heading">
+            <div class="card-top-row">
+                <span class="card-index">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/>
+                        <polyline points="12 7 12 12 15 14"/>
+                    </svg>
+                    <span>Диалоги</span>
+                </span>
+            </div>
+            <h2 id="history-heading">История диалогов</h2>
+            <div id="session-list" class="session-list">
+                {% if sessions %}
+                    {% for s in sessions %}
+                    <button type="button"
+                            class="session-item {% if session_id == s.id %}active{% endif %}"
+                            data-session-id="{{ s.id }}">
+                        <span class="session-title">{{ s.title }}</span>
+                    </button>
+                    {% endfor %}
+                {% else %}
+                    <p class="empty">Данных нет</p>
+                {% endif %}
+            </div>
+        </section>
     </aside>
 </div>
+
+<dialog id="source-modal" class="source-modal">
+    <div class="source-modal-inner">
+        <div class="card-top-row">
+            <span class="card-index" id="modal-source-uni">Документ</span>
+            <button type="button" id="close-source-modal" class="btn btn-pill-outline btn-sm">Закрыть</button>
+        </div>
+        <h3 id="modal-source-title">Первоисточник</h3>
+        <p id="modal-source-meta" class="form-hint"></p>
+        <div id="modal-source-body" class="source-modal-body"></div>
+    </div>
+</dialog>
 {% endblock %}

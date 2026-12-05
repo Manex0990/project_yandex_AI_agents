@@ -25,7 +25,54 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // 2. Логика чата
+    // 2. Модальное окно просмотра источника (если url == "#" или локальный предпросмотр)
+    const sourceModal = document.getElementById("source-modal");
+    const closeSourceModal = document.getElementById("close-source-modal");
+    const modalSourceUni = document.getElementById("modal-source-uni");
+    const modalSourceTitle = document.getElementById("modal-source-title");
+    const modalSourceMeta = document.getElementById("modal-source-meta");
+    const modalSourceBody = document.getElementById("modal-source-body");
+
+    function openSourcePreview(src) {
+        if (!sourceModal || typeof sourceModal.showModal !== "function") {
+            return;
+        }
+        if (modalSourceUni) modalSourceUni.textContent = src.university || "Первоисточник";
+        if (modalSourceTitle) modalSourceTitle.textContent = src.document || "Документ приёмной комиссии";
+        if (modalSourceMeta) modalSourceMeta.textContent = `Страница документа: ${src.page ?? "не указана"}`;
+        if (modalSourceBody) {
+            modalSourceBody.textContent = src.snippet
+                ? src.snippet
+                : `Подтверждённая ссылка на документ «${src.document}» (${src.university}), страница ${src.page}. Полный PDF откроется после подключения корпуса документов.`;
+        }
+        sourceModal.showModal();
+    }
+
+    if (closeSourceModal && sourceModal) {
+        closeSourceModal.addEventListener("click", () => sourceModal.close());
+        sourceModal.addEventListener("click", (e) => {
+            if (e.target === sourceModal) {
+                sourceModal.close();
+            }
+        });
+    }
+
+    document.addEventListener("click", (e) => {
+        const link = e.target.closest(".source-chip, .source-link");
+        if (!link) return;
+        const href = link.getAttribute("href");
+        if (!href || href === "#") {
+            e.preventDefault();
+            openSourcePreview({
+                university: link.dataset.university,
+                document: link.dataset.document,
+                page: link.dataset.page,
+                snippet: link.dataset.snippet,
+            });
+        }
+    });
+
+    // 3. Логика чата и сессий
     const form = document.getElementById("chat-form");
     const input = document.getElementById("message-input");
     const sessionInput = document.getElementById("session-id");
@@ -33,12 +80,56 @@ document.addEventListener("DOMContentLoaded", () => {
     const sourcesDiv = document.getElementById("sources");
     const sendBtn = document.getElementById("send-btn");
     const newChatBtn = document.getElementById("new-chat-btn");
+    const newChatSidebar = document.getElementById("new-chat-sidebar");
+    const sessionList = document.getElementById("session-list");
 
     if (!form || !input || !messagesDiv) {
         return;
     }
 
-    function appendMessage(role, text, extraClass = "") {
+    function createSourceLink(src, className) {
+        const link = document.createElement("a");
+        link.href = src.url || "#";
+        link.className = className;
+        link.dataset.university = src.university || "";
+        link.dataset.document = src.document || "";
+        link.dataset.page = src.page ?? "";
+        link.dataset.snippet = src.snippet || "";
+        if (src.url && src.url !== "#") {
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+        }
+        link.textContent = `${src.university} → ${src.document} → стр. ${src.page}`;
+        return link;
+    }
+
+    function buildInlineSourcesBlock(sources) {
+        const box = document.createElement("div");
+        box.className = "message-sources";
+
+        const label = document.createElement("span");
+        label.className = "message-sources-label";
+        label.textContent = "Источники ответа:";
+        box.appendChild(label);
+
+        if (!Array.isArray(sources) || sources.length === 0) {
+            const empty = document.createElement("span");
+            empty.className = "empty";
+            empty.textContent = "Данных нет";
+            box.appendChild(empty);
+            return box;
+        }
+
+        const list = document.createElement("div");
+        list.className = "message-sources-list";
+        sources.forEach((src) => {
+            list.appendChild(createSourceLink(src, "source-chip"));
+        });
+        box.appendChild(list);
+        return box;
+    }
+
+    function appendMessage(role, text, extraClass = "", sources = null) {
         const emptyState = document.getElementById("chat-empty-state");
         if (emptyState) {
             emptyState.remove();
@@ -56,13 +147,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
         msgWrapper.appendChild(meta);
         msgWrapper.appendChild(paragraph);
+
+        if (role === "assistant" && !extraClass.includes("typing") && !extraClass.includes("error")) {
+            msgWrapper.appendChild(buildInlineSourcesBlock(sources));
+        }
+
         messagesDiv.appendChild(msgWrapper);
         messagesDiv.scrollTop = messagesDiv.scrollHeight;
 
         return msgWrapper;
     }
 
-    function renderSources(sources) {
+    function renderSidebarSources(sources) {
         if (!sourcesDiv) {
             return;
         }
@@ -79,97 +175,172 @@ document.addEventListener("DOMContentLoaded", () => {
         sources.forEach((src) => {
             const item = document.createElement("div");
             item.className = "source";
-
-            const link = document.createElement("a");
-            link.href = src.url || "#";
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            link.textContent = `${src.university} → ${src.document} → стр. ${src.page}`;
-
-            item.appendChild(link);
+            item.appendChild(createSourceLink(src, "source-link"));
             sourcesDiv.appendChild(item);
         });
     }
 
-    function resetChat() {
-        if (sessionInput) {
-            sessionInput.value = "";
+    function loadSessions() {
+        fetch("/chat/sessions")
+            .then((r) => (r.ok ? r.json() : { sessions: [] }))
+            .then((data) => {
+                if (!sessionList) return;
+                sessionList.textContent = "";
+                const sessions = data.sessions || [];
+                if (sessions.length === 0) {
+                    const empty = document.createElement("p");
+                    empty.className = "empty";
+                    empty.textContent = "Данных нет";
+                    sessionList.appendChild(empty);
+                    return;
+                }
+                const currentId = sessionInput ? sessionInput.value : "";
+                sessions.forEach((s) => {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "session-item";
+                    btn.dataset.sessionId = s.id;
+                    if (s.id === currentId) {
+                        btn.classList.add("active");
+                    }
+
+                    const title = document.createElement("span");
+                    title.className = "session-title";
+                    title.textContent = s.title;
+                    btn.appendChild(title);
+
+                    btn.addEventListener("click", () => switchSession(s.id));
+                    sessionList.appendChild(btn);
+                });
+            })
+            .catch(() => {});
+    }
+
+    function switchSession(sessionId) {
+        if (!sessionInput) return;
+        sessionInput.value = sessionId;
+
+        if (sessionList) {
+            sessionList.querySelectorAll(".session-item").forEach((item) => {
+                item.classList.toggle("active", item.dataset.sessionId === sessionId);
+            });
+        }
+
+        fetch(`/chat?session_id=${encodeURIComponent(sessionId)}`)
+            .then((r) => r.text())
+            .then((html) => {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, "text/html");
+                const msgElements = doc.querySelectorAll(".messages .message");
+                messagesDiv.textContent = "";
+
+                if (msgElements.length === 0) {
+                    resetChat(false);
+                    return;
+                }
+
+                let lastSources = [];
+                msgElements.forEach((el) => {
+                    const role = el.classList.contains("user") ? "user" : "assistant";
+                    const textEl = el.querySelector("p");
+                    const chipEls = el.querySelectorAll(".source-chip");
+                    const msgSources = Array.from(chipEls).map((chip) => ({
+                        university: chip.dataset.university || "",
+                        document: chip.dataset.document || "",
+                        page: chip.dataset.page || "",
+                        snippet: chip.dataset.snippet || "",
+                        url: chip.getAttribute("href") || "#",
+                    }));
+            if (role === "assistant") {
+                lastSources = msgSources;
+            }
+            if (textEl) {
+                appendMessage(role, textEl.textContent, "", msgSources);
+            }
+        });
+        renderSidebarSources(lastSources);
+        })
+        .catch(() => {
+        appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+        });
+        }
+        function resetChat(clearSession = true) {
+        if (clearSession && sessionInput) {
+        sessionInput.value = "";
+        }
+        if (sessionList) {
+        sessionList.querySelectorAll(".session-item").forEach((item) => {
+        item.classList.remove("active");
+        });
         }
         messagesDiv.textContent = "";
         const emptyBox = document.createElement("div");
         emptyBox.id = "chat-empty-state";
         emptyBox.className = "empty-box";
-
         const emptyIdx = document.createElement("span");
         emptyIdx.className = "empty-index";
         emptyIdx.textContent = "00";
-
         const emptyText = document.createElement("p");
         emptyText.className = "empty";
         emptyText.textContent = "Начат новый диалог. Задайте первый вопрос ниже.";
-
         emptyBox.appendChild(emptyIdx);
         emptyBox.appendChild(emptyText);
         messagesDiv.appendChild(emptyBox);
-        renderSources([]);
+        renderSidebarSources([]);
         input.focus();
-    }
-
-    if (newChatBtn) {
-        newChatBtn.addEventListener("click", resetChat);
-    }
-
-    form.addEventListener("submit", async (e) => {
+        }
+        if (newChatBtn) {
+        newChatBtn.addEventListener("click", () => resetChat(true));
+        }
+        if (newChatSidebar) {
+        newChatSidebar.addEventListener("click", () => resetChat(true));
+        }
+        loadSessions();
+        form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
         if (!message) {
-            return;
+        return;
         }
-
         const currentSessionId = sessionInput ? sessionInput.value : "";
-
         appendMessage("user", message);
         input.value = "";
         input.disabled = true;
         if (sendBtn) {
-            sendBtn.disabled = true;
+        sendBtn.disabled = true;
         }
-
         const typingNode = appendMessage("assistant", "Ассистент печатает...", "typing");
-
         try {
-            const response = await fetch("/chat/send", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    message: message,
-                    session_id: currentSessionId || null,
-                }),
-            });
-
-            const data = await response.json();
-            typingNode.remove();
-
-            if (!response.ok) {
-                appendMessage("assistant", data.error || "Ошибка обработки запроса", "error");
-                return;
-            }
-
-            if (sessionInput && !currentSessionId && data.session_id) {
-                sessionInput.value = data.session_id;
-            }
-
-            appendMessage("assistant", data.reply || "Данных нет");
-            renderSources(data.sources);
-        } catch (_err) {
-            typingNode.remove();
-            appendMessage("assistant", "Не удалось связаться с сервером. Проверьте соединение.", "error");
-        } finally {
-            input.disabled = false;
-            if (sendBtn) {
-                sendBtn.disabled = false;
-            }
-            input.focus();
+        const response = await fetch("/chat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+        message: message,
+        session_id: currentSessionId || null,
+        }),
+        });
+        const data = await response.json();
+        typingNode.remove();
+        if (!response.ok) {
+        appendMessage("assistant", data.error || "Ошибка обработки запроса", "error");
+        return;
         }
-    });
-});
+        if (sessionInput && !currentSessionId && data.session_id) {
+        sessionInput.value = data.session_id;
+        }
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        appendMessage("assistant", data.reply || "Данных нет", "", sources);
+        renderSidebarSources(sources);
+        loadSessions();
+        } catch (_err) {
+        typingNode.remove();
+        appendMessage("assistant", "Не удалось связаться с сервером. Проверьте соединение.", "error");
+        } finally {
+        input.disabled = false;
+        if (sendBtn) {
+        sendBtn.disabled = false;
+        }
+        input.focus();
+        }
+        });
+        });

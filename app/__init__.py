@@ -11,7 +11,7 @@ def create_app():
     from dotenv import load_dotenv
     load_dotenv()
 
-    app.config["SECRET_KEY"] = app.config.get("SECRET_KEY", "dev-secret-key")
+    app.config["FLASK_SECRET_KEY"] = app.config.get("FLASK_SECRET_KEY", "dev-secret-key")
 
     # Регистрация blueprint'ов
     from app.routes.health import health_bp
