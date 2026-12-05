@@ -73,7 +73,17 @@
             <span>Навигация по официальным правилам приёма в вузы</span>
         </div>
     </footer>
-
+    <dialog id="source-modal" class="source-modal">
+        <div class="source-modal-inner">
+            <div class="card-top-row">
+                <span class="card-index" id="modal-source-uni">Первоисточник</span>
+                <button type="button" class="btn btn-sm btn-pill-outline" id="close-source-modal">Закрыть</button>
+            </div>
+            <h3 id="modal-source-title">Документ приёмной комиссии</h3>
+            <p class="empty" id="modal-source-meta">Страница документа: не указана</p>
+            <div class="source-modal-body" id="modal-source-body"></div>
+        </div>
+    </dialog>
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </body>
 </html>

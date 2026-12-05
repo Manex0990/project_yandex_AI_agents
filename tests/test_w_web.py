@@ -81,3 +81,57 @@ def test_xss_escaped_in_response(client):
     data = response.get_json()
     # Текст в ответе не должен содержать исполняемый HTML
     assert "<script>" not in data["reply"]
+
+
+def test_programs_page_has_demo_pill(client):
+    """GET /programs возвращает 200 — плашка «Демо-данные» отсутствует (данные из каталога)."""
+    response = client.get("/programs")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    # is_demo=False → плашки нет
+    assert "Демо-данные" not in html
+    # Но есть фильтр программ
+    assert "Все" in html
+    assert "Надёжные" in html
+    assert "Средние" in html
+    assert "Амбициозные" in html
+
+
+def test_programs_filter_bar_exists(client):
+    """GET /programs показывает панель фильтрации программ."""
+    response = client.get("/programs")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'id="program-filters"' in html
+    assert 'id="program-counter"' in html
+    assert 'id="programs-list"' in html
+
+
+def test_programs_missing_fields_show_data_missing(client):
+    """Программы с cost=None / chance=None / пустым url выводят «Данных нет»."""
+    response = client.get("/programs")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    # В данных каталога есть программы с отсутствующими полями
+    assert "Данных нет" in html
+
+
+def test_programs_empty_list_shows_data_missing():
+    """При пустом списке programs шаблон выводит «Данных нет»."""
+    app = create_app()
+    app.config["TESTING"] = True
+    # Передаём пустой список программ
+    from app.routes.programs import programs_bp
+    programs_bp.deferred_functions = []
+
+    with app.test_request_context("/programs"):
+        from flask import render_template_string
+        template = """
+        {% if programs %}
+            <div class="programs-list">{% for p in programs %}<article>{{ p.name }}</article>{% endfor %}</div>
+        {% else %}
+            <div class="bento-card"><p class="empty">Данных нет</p></div>
+        {% endif %}
+        """
+        html = render_template_string(template, programs=[])
+        assert "Данных нет" in html

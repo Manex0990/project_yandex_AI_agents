@@ -1,54 +1,104 @@
-<article class="bento-card">
+<article class="bento-card program-card" data-category="{{ program.category or 'ambitious' }}">
     <div class="program-top">
         <div>
             <div class="program-meta-line">
                 <span class="card-index">0{{ index }}</span>
-                <span class="university-name">{{ program.university }}</span>
+                <span class="university-name">{{ program.university or 'Данных нет' }}</span>
             </div>
-            <h2>{{ program.name }}</h2>
+            <h2>{{ program.name or 'Данных нет' }}</h2>
         </div>
 
-        {% if program.category == 'reliable' %}
+        <div class="program-badges">
+            {% if program.category == 'reliable' %}
             <span class="category-badge badge-reliable">Надёжная</span>
-        {% elif program.category == 'medium' %}
+            {% elif program.category == 'medium' %}
             <span class="category-badge badge-medium">Средняя</span>
-        {% else %}
+            {% else %}
             <span class="category-badge badge-ambitious">Амбициозная</span>
-        {% endif %}
+            {% endif %}
+
+            {# Резерв разметки под бейджи ТЗ 3-1 (отображаются только по флагу бэкенда) #}
+            {% if program.conditions_unverified %}
+            <span class="warning-badge" data-badge="conditions-unverified">Условия не проверены</span>
+            {% endif %}
+            {% if program.id_coeff_unverified %}
+            <span class="warning-badge" data-badge="id-coeff-unverified">Коэффициент ИД не подтверждён</span>
+            {% endif %}
+        </div>
     </div>
 
     <div class="program-metrics">
         <div class="metric">
             <span class="metric-label">Оценка шанса</span>
             {% if program.chance %}
-                <strong class="metric-value">{{ program.chance }}</strong>
-                <span class="metric-note">ориентир по статистике, не гарантия</span>
+            <strong class="metric-value">{{ program.chance }}</strong>
+            <span class="metric-note">ориентир по статистике, не гарантия</span>
             {% else %}
-                <span class="empty">Данных нет</span>
+            <strong class="metric-value empty">Данных нет</strong>
             {% endif %}
         </div>
 
         <div class="metric">
             <span class="metric-label">Стоимость в год</span>
             {% if program.cost is not none %}
-                <strong class="metric-value">{{ program.cost }} ₽</strong>
-                <span class="metric-note">договорная основа</span>
+            <strong class="metric-value">{{ program.cost }} ₽</strong>
+            <span class="metric-note">договорная основа</span>
             {% else %}
-                <span class="empty">Данных нет</span>
+            <strong class="metric-value empty">Данных нет</strong>
             {% endif %}
         </div>
     </div>
 
-    <div class="program-actions">
-        {% if program.url %}
-            <a href="{{ program.url }}" class="btn btn-pill-outline" target="_blank" rel="noopener noreferrer">
-                <span>Подробнее</span>
-                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M7 17L17 7M7 7h10v10"/>
-                </svg>
-            </a>
-        {% else %}
-            <span class="empty">Ссылка не указана</span>
-        {% endif %}
-    </div>
+    <details class="program-details">
+        <summary class="program-details-summary">
+            <span>Ключевые условия и источники</span>
+            <span class="details-chevron" aria-hidden="true">▾</span>
+        </summary>
+
+        <div class="program-details-body">
+            <div class="details-block">
+                <span class="metric-label">Ключевые условия приёма</span>
+                {% if program.conditions %}
+                <ul class="conditions-list">
+                    {% for cond in program.conditions %}
+                    <li>{{ cond }}</li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="empty">Данных нет</p>
+                {% endif %}
+            </div>
+
+            <div class="details-block">
+                <span class="metric-label">Подтверждающие документы</span>
+                {% if program.sources %}
+                <div class="message-sources-list">
+                    {% for src in program.sources %}
+                    <a href="{{ src.url or '#' }}"
+                       class="source-chip"
+                       data-university="{{ src.university or program.university or '' }}"
+                       data-document="{{ src.document or '' }}"
+                       data-page="{{ src.page if src.page is not none else '' }}"
+                       data-snippet="{{ src.snippet or '' }}"
+                       {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
+                        {{ src.university or program.university }} → {{ src.document }} → стр. {{ src.page }}
+                    </a>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="empty">Данных нет</p>
+                {% endif %}
+            </div>
+
+            <div class="program-actions">
+                {% if program.url %}
+                <a href="{{ program.url }}" class="btn btn-sm btn-pill-outline" target="_blank" rel="noopener noreferrer">
+                    Страница программы
+                </a>
+                {% else %}
+                <span class="empty">Ссылка не указана</span>
+                {% endif %}
+            </div>
+        </div>
+    </details>
 </article>

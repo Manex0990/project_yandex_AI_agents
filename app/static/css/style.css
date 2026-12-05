@@ -819,3 +819,130 @@ h1 {
 font-size: 1.9rem;
 }
 }
+/* Панель фильтрации программ */
+.filter-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.filter-pills {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    background-color: var(--bg-surface);
+    padding: 5px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+}
+
+.filter-pill {
+    padding: 6px 15px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 0.83rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.filter-pill:hover {
+    color: var(--text-main);
+}
+
+.filter-pill.active {
+    background-color: var(--accent-dark);
+    color: var(--bg-surface);
+    font-weight: 600;
+}
+
+.filter-counter {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.empty-filter-state {
+    text-align: center;
+    padding: 36px 24px;
+}
+
+/* Бейджи карточки и раскрывающийся блок условий */
+.program-badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.warning-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 12px;
+    border-radius: var(--radius-pill);
+    background-color: var(--cat-medium-bg);
+    color: var(--cat-medium);
+    border: 1px solid var(--border);
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.program-details {
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+}
+
+.program-details-summary {
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text-main);
+    user-select: none;
+}
+
+.program-details-summary::-webkit-details-marker {
+    display: none;
+}
+
+.details-chevron {
+    transition: transform 0.2s ease;
+    color: var(--text-muted);
+}
+
+.program-details[open] .details-chevron {
+    transform: rotate(180deg);
+}
+
+.program-details-body {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.details-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.conditions-list {
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.88rem;
+    color: var(--text-main);
+}

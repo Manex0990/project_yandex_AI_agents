@@ -72,7 +72,43 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // 3. Логика чата и сессий
+    // 3. Фильтрация программ по категориям шансов (без перезагрузки страницы)
+    const filterContainer = document.getElementById("program-filters");
+    const programsList = document.getElementById("programs-list");
+    const programCounter = document.getElementById("program-counter");
+    const emptyFilterState = document.getElementById("programs-filter-empty");
+
+    if (filterContainer && programsList) {
+        const filterButtons = filterContainer.querySelectorAll(".filter-pill");
+        const programCards = programsList.querySelectorAll(".program-card");
+
+        filterButtons.forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const selected = btn.dataset.filter || "all";
+
+                filterButtons.forEach((b) => b.classList.toggle("active", b === btn));
+
+                let visibleCount = 0;
+                programCards.forEach((card) => {
+                    const category = card.dataset.category || "";
+                    const isMatch = selected === "all" || category === selected;
+                    card.hidden = !isMatch;
+                    if (isMatch) {
+                        visibleCount += 1;
+                    }
+                });
+
+                if (programCounter) {
+                    programCounter.textContent = `Показано: ${visibleCount}`;
+                }
+                if (emptyFilterState) {
+                    emptyFilterState.hidden = visibleCount > 0;
+                }
+            });
+        });
+    }
+
+    // 4. Логика чата и сессий
     const form = document.getElementById("chat-form");
     const input = document.getElementById("message-input");
     const sessionInput = document.getElementById("session-id");
@@ -215,7 +251,6 @@ document.addEventListener("DOMContentLoaded", () => {
             })
             .catch(() => {});
     }
-
     function switchSession(sessionId) {
         if (!sessionInput) return;
         sessionInput.value = sessionId;
@@ -251,27 +286,28 @@ document.addEventListener("DOMContentLoaded", () => {
                         snippet: chip.dataset.snippet || "",
                         url: chip.getAttribute("href") || "#",
                     }));
-            if (role === "assistant") {
-                lastSources = msgSources;
-            }
-            if (textEl) {
-                appendMessage(role, textEl.textContent, "", msgSources);
-            }
-        });
-        renderSidebarSources(lastSources);
-        })
-        .catch(() => {
-        appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
-        });
-        }
-        function resetChat(clearSession = true) {
+                    if (role === "assistant") {
+                        lastSources = msgSources;
+                    }
+                    if (textEl) {
+                        appendMessage(role, textEl.textContent, "", msgSources);
+                    }
+                });
+                renderSidebarSources(lastSources);
+            })
+            .catch(() => {
+                appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+            });
+    }
+
+    function resetChat(clearSession = true) {
         if (clearSession && sessionInput) {
-        sessionInput.value = "";
+            sessionInput.value = "";
         }
         if (sessionList) {
-        sessionList.querySelectorAll(".session-item").forEach((item) => {
-        item.classList.remove("active");
-        });
+            sessionList.querySelectorAll(".session-item").forEach((item) => {
+                item.classList.remove("active");
+            });
         }
         messagesDiv.textContent = "";
         const emptyBox = document.createElement("div");
@@ -288,59 +324,62 @@ document.addEventListener("DOMContentLoaded", () => {
         messagesDiv.appendChild(emptyBox);
         renderSidebarSources([]);
         input.focus();
-        }
-        if (newChatBtn) {
+    }
+
+    if (newChatBtn) {
         newChatBtn.addEventListener("click", () => resetChat(true));
-        }
-        if (newChatSidebar) {
+    }
+    if (newChatSidebar) {
         newChatSidebar.addEventListener("click", () => resetChat(true));
-        }
-        loadSessions();
-        form.addEventListener("submit", async (e) => {
+    }
+
+    loadSessions();
+
+    form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
         if (!message) {
-        return;
+            return;
         }
         const currentSessionId = sessionInput ? sessionInput.value : "";
         appendMessage("user", message);
         input.value = "";
         input.disabled = true;
         if (sendBtn) {
-        sendBtn.disabled = true;
+            sendBtn.disabled = true;
         }
         const typingNode = appendMessage("assistant", "Ассистент печатает...", "typing");
         try {
-        const response = await fetch("/chat/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-        message: message,
-        session_id: currentSessionId || null,
-        }),
-        });
-        const data = await response.json();
-        typingNode.remove();
-        if (!response.ok) {
-        appendMessage("assistant", data.error || "Ошибка обработки запроса", "error");
-        return;
-        }
-        if (sessionInput && !currentSessionId && data.session_id) {
-        sessionInput.value = data.session_id;
-        }
-        const sources = Array.isArray(data.sources) ? data.sources : [];
-        appendMessage("assistant", data.reply || "Данных нет", "", sources);
-        renderSidebarSources(sources);
-        loadSessions();
+            const response = await fetch("/chat/send", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    message: message,
+                    session_id: currentSessionId || null,
+                }),
+            });
+            const data = await response.json();
+            typingNode.remove();
+            if (!response.ok) {
+                appendMessage("assistant", data.error || "Ошибка обработки запроса", "error");
+                return;
+            }
+            if (sessionInput && !currentSessionId && data.session_id) {
+                sessionInput.value = data.session_id;
+            }
+            const sources = Array.isArray(data.sources) ? data.sources : [];
+            appendMessage("assistant", data.reply || "Данных нет", "", sources);
+            renderSidebarSources(sources);
+            loadSessions();
         } catch (_err) {
-        typingNode.remove();
-        appendMessage("assistant", "Не удалось связаться с сервером. Проверьте соединение.", "error");
+            typingNode.remove();
+            appendMessage("assistant", "Не удалось связаться с сервером. Проверьте соединение.", "error");
         } finally {
-        input.disabled = false;
-        if (sendBtn) {
-        sendBtn.disabled = false;
+            input.disabled = false;
+            if (sendBtn) {
+                sendBtn.disabled = false;
+            }
+            input.focus();
         }
-        input.focus();
-        }
-        });
-        });
+    });
+});
