@@ -10,7 +10,7 @@ import numpy as np
 from pypdf import PdfReader
 
 from app.providers.embeddings import DIMENSIONS
-from app.search import BM25Index, VectorIndex, build_bm25, embedding_inputs
+from app.search import BM25Index, VectorIndex, build_bm25, embedding_inputs, load_search
 from scripts.build_index import check_embeddings, prepare_release, save_embedding_batch
 from scripts.split_pages import MAX_CHUNK, split_corpus, split_document
 
@@ -68,6 +68,34 @@ def test_vector_index_returns_matching_chunk_and_citation():
     index = VectorIndex([unrelated, relevant], matrix, None, None)
 
     assert index.search_vector(matrix[1], 1) == [dict(relevant, score=1.0)]
+
+
+def test_lookup_refuses_questions_outside_corpus_and_returns_citation():
+    search = load_search(use_embeddings=False)
+    evaluation = (ROOT / "docs/EVAL.md").read_text(encoding="utf-8")
+    cases = re.findall(r'(?m)^\| (N\d+) \| (.+?) \| «данных нет» \|$', evaluation)
+    universities = {
+        "N1": "Массачусетский технологический институт",
+        "N5": "Осакский университет",
+        "N8": "Осакский университет",
+    }
+    assert len(cases) == 8
+    for number, question in cases:
+        assert search.lookup(question, university=universities.get(number)) == {
+            "status": "no_data",
+            "message": "Данных нет",
+        }, number
+
+    question = "Когда МГУ начинает принимать документы на первый курс бакалавриата в 2026 году?"
+    result = search.lookup(question)
+    assert result["status"] == "ok"
+    assert all(row["university"] == "МГУ" for row in result["chunks"])
+    assert any(
+        row["document"] == "МГУ — Правила приёма 2026.pdf"
+        and row["page_start"] <= 18 <= row["page_end"]
+        for row in result["chunks"]
+    )
+    assert search.lookup(question, year=2030)["status"] == "no_data"
 
 
 def raw_records(sources):

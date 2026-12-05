@@ -22,6 +22,9 @@ EMBEDDINGS_PATH = INDEX_PATH.parent / "embeddings"
 RELEASE_EMBEDDINGS_PATH = INDEX_PATH.parent / "embeddings-release"
 VECTOR_DTYPE = np.dtype("<f4")
 WORDS = re.compile(r"[а-яa-z]+|\d+(?:\.\d+)*")
+QUERY_YEAR = re.compile(r"\b(20\d{2})\s+(?:году|год)\b")
+DOCUMENT_YEAR = re.compile(r"(?<!\d)20\d{2}(?!\d)")
+MIN_BM25_SCORE = 30.0
 STOP_WORDS = {
     "а", "в", "во", "для", "до", "за", "и", "из", "или", "как", "к", "ли",
     "на", "над", "не", "о", "об", "от", "по", "под", "при", "с", "со", "у",
@@ -161,13 +164,18 @@ class VectorIndex:
         matrix = np.stack([vectors[key][1] for key in keys])
         return cls(chunks, matrix, api_key, query_model)
 
-    def rank_vector(self, vector, top_k):
+    def rank_vector(self, vector, top_k, eligible=None):
         vector = np.asarray(vector, dtype=VECTOR_DTYPE)
         norm = np.linalg.norm(vector)
         if not np.isfinite(norm) or norm == 0:
             raise EmbeddingError("Модель вернула некорректный вектор запроса")
         scores = self.matrix @ (vector / norm)
-        best = np.argsort(-scores, kind="stable")[:top_k]
+        candidates = (
+            np.arange(len(scores))
+            if eligible is None
+            else np.asarray(sorted(eligible), dtype=np.intp)
+        )
+        best = candidates[np.argsort(-scores[candidates], kind="stable")[:top_k]]
         return [(int(index), float(scores[index])) for index in best]
 
     def search_vector(self, vector, top_k):
@@ -176,11 +184,11 @@ class VectorIndex:
             for index, score in self.rank_vector(vector, top_k)
         ]
 
-    def rank(self, query, top_k):
+    def rank(self, query, top_k, eligible=None):
         if top_k <= 0 or not query.strip():
             return []
         vector = embed(self.api_key, embedding_payload(self.model, query))
-        return self.rank_vector(vector, top_k)
+        return self.rank_vector(vector, top_k, eligible)
 
     def search(self, query, top_k=5):
         return [dict(self.chunks[index], score=score) for index, score in self.rank(query, top_k)]
@@ -230,13 +238,16 @@ class BM25Index:
     def load(cls, path=INDEX_PATH):
         return cls(json.loads(Path(path).read_bytes()))
 
-    def rank(self, query, top_k):
-        if top_k <= 0 or not self.chunks:
-            return []
-        organizations = {
+    def mentioned_organizations(self, query):
+        return {
             self.organizations[match]
             for match in self.organization_pattern.findall(normalize(query))
         }
+
+    def rank(self, query, top_k, eligible=None):
+        if top_k <= 0 or not self.chunks:
+            return []
+        organizations = self.mentioned_organizations(query)
         scores = defaultdict(float)
         for term in sorted(set(terms(query))):
             posting = self.postings.get(term, [])
@@ -246,6 +257,8 @@ class BM25Index:
             if term.startswith("~"):
                 weight *= 0.5
             for index, frequency in posting:
+                if eligible is not None and index not in eligible:
+                    continue
                 norm = 1.2 * (0.25 + 0.75 * self.lengths[index] / self.average_length)
                 scores[index] += weight * 2.2 * frequency / (frequency + norm)
         for index in scores:
@@ -265,21 +278,21 @@ class CorpusSearch:
         self.bm25 = None
         self.fallback = fallback
 
-    def search(self, query, top_k=5):
-        if top_k <= 0 or not query.strip():
-            return []
+    def lexical_index(self):
         if self.bm25 is None:
             self.bm25 = BM25Index(build_bm25(self.chunks))
-        if self.vector_index is None:
-            return self.bm25.search(query, top_k)
-        candidates = max(25, top_k)
-        try:
-            semantic = self.vector_index.rank(query, candidates)
-        except EmbeddingError:
-            if not self.fallback:
-                raise
-            return self.bm25.search(query, top_k)
-        lexical = self.bm25.rank(query, candidates)
+        return self.bm25
+
+    def ranked_chunks(self, query, top_k, lexical, eligible=None):
+        semantic = None
+        if self.vector_index is not None:
+            try:
+                semantic = self.vector_index.rank(query, max(25, top_k), eligible)
+            except EmbeddingError:
+                if not self.fallback:
+                    raise
+        if semantic is None:
+            return [dict(self.chunks[index], score=score) for index, score in lexical[:top_k]]
         scores = defaultdict(float)
         # BM25 получает больший вес для номеров приказов и названий вузов.
         for weight, ranking in ((0.7, lexical), (0.3, semantic)):
@@ -287,6 +300,39 @@ class CorpusSearch:
                 scores[index] += weight / (10 + rank)
         best = sorted(scores, key=lambda index: (-scores[index], index))[:top_k]
         return [dict(self.chunks[index], score=scores[index]) for index in best]
+
+    def search(self, query, top_k=5):
+        if top_k <= 0 or not query.strip():
+            return []
+        lexical = self.lexical_index().rank(query, max(25, top_k))
+        return self.ranked_chunks(query, top_k, lexical)
+
+    def lookup(self, query, top_k=5, *, university=None, year=None):
+        no_data = {"status": "no_data", "message": "Данных нет"}
+        if top_k <= 0 or not query.strip():
+            return no_data
+
+        bm25 = self.lexical_index()
+        organizations = bm25.mentioned_organizations(query)
+        if university is not None:
+            name = normalize(university.strip())
+            organizations = {bm25.organizations.get(name, university.strip())}
+        years = {str(year)} if year is not None else set(QUERY_YEAR.findall(normalize(query)))
+        eligible = None
+        if organizations or years:
+            eligible = {
+                index
+                for index, chunk in enumerate(self.chunks)
+                if (not organizations or chunk["university"] in organizations)
+                and (not years or years.intersection(DOCUMENT_YEAR.findall(chunk["document"])))
+            }
+            if not eligible:
+                return no_data
+
+        lexical = bm25.rank(query, max(25, top_k), eligible)
+        if not lexical or lexical[0][1] < MIN_BM25_SCORE:
+            return no_data
+        return {"status": "ok", "chunks": self.ranked_chunks(query, top_k, lexical, eligible)}
 
 
 def load_search(path=RELEASE_EMBEDDINGS_PATH, *, use_embeddings=True):
