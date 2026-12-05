@@ -1,0 +1,16 @@
+.env
+data/index/
+data/logs/*
+!data/logs/.gitkeep
+data/memory/chats/*
+!data/memory/chats/.gitkeep
+data/memory/portfolio.json
+pycache/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+venv/
+.venv/
+.vscode/
+.DS_Store
+Thumbs.db

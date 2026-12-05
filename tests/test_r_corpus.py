@@ -8,9 +8,28 @@ from shutil import copyfile
 
 from pypdf import PdfReader
 
+from app.search import BM25Index, build_bm25
 from scripts.split_pages import MAX_CHUNK, split_corpus, split_document
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_bm25_returns_expected_chunk_first():
+    relevant = {
+        "university": "МГУ",
+        "document": "МГУ — Правила приёма.pdf",
+        "section": "7",
+        "page_start": 4,
+        "page_end": 5,
+        "text": "Заявление можно направить через оператора почтовой связи.",
+    }
+    unrelated = dict(relevant, section="9", text="Зачисление производится по конкурсу.")
+    index = BM25Index(build_bm25([unrelated, relevant]))
+    first = index.search("Можно ли в МГУ отправить заявление почтой?", top_k=1)[0]
+    assert first["text"] == relevant["text"]
+    assert (first["page_start"], first["page_end"]) == (4, 5)
+    assert first["score"] > 0
+    assert index.search(" ") == []
 
 
 def raw_records(sources):
@@ -65,7 +84,8 @@ def test_extracted_text_matches_sources():
     for name, digest in records.items():
         path = extracts / name
         assert "Источник: https://" in path.read_text(encoding="utf-8"), name
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
+        text = path.read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(text).hexdigest() == digest, name
 
 
 def test_chunks_reference_registered_documents():
