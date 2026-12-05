@@ -104,6 +104,14 @@ LLM_API_KEY в логах.
 также указываются `program_code` и тип конкурса, если известны.
 `program` равно `null` для `direction_group`.
 
+По D-26 `city` — город головного адреса вуза, `city_source` — его
+источник. Для подтверждённых требований ЕГЭ `ege_subjects` — общие
+обязательные предметы, `ege_subject_options` — допустимые наборы
+предметов ЕГЭ для основного конкурса. `additional_entrance_exam` отмечает
+другие испытания, например творческий конкурс. `ege_subjects_year` и
+`ege_subjects_source` указывают кампанию и документ. Требования относятся
+к этому году.
+
 `admissions` содержит год → `budget` или `paid` → `average_score`,
 `enrolled`, `budget_places`, `tuition_rub_per_year` и `source`.
 У `average_score` всегда есть число и единица через `score_basis`.

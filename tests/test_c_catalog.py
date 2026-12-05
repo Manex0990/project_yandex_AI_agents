@@ -57,3 +57,23 @@ def test_program_catalog_matches_control_totals():
         formatted = f"{count:,}".replace(",", " ")
         assert f"| {label} | {formatted} | {formatted} | да |" in datasets
     assert universities == set(range(1, 51)) | {56, 58, 59, 60, 63, 66, 67, 69, 78, 94}
+
+
+def test_catalog_city_and_ege_have_separate_sources():
+    programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
+    confirmed = 0
+    for program in programs:
+        assert program["city"]
+        assert urlsplit(program["city_source"]).hostname == "raex-rr.com"
+        if program["granularity"] == "direction_group":
+            assert program["ege_subjects"] is None
+            continue
+        assert program["ege_subjects_year"] in {2024, 2025, 2026}
+        source = urlsplit(program["ege_subjects_source"])
+        assert source.hostname == "abiturient.spbu.ru" and source.fragment == "page=1"
+        options = [set(option) for option in program["ege_subject_options"]]
+        assert options and all(options)
+        assert set(program["ege_subjects"]) == set.intersection(*options)
+        assert isinstance(program["additional_entrance_exam"], bool)
+        confirmed += 1
+    assert confirmed == 79
