@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from app import config
+from app import config, orchestrator
 from app.orchestrator import validate_exchange
+from app.providers import yandex
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "app" / "prompts"
@@ -90,5 +91,69 @@ def test_live_roles_on_real_api(role_file, question):
         assert "данных нет" in answer or "не подтвержд" in answer, (
             "Юрист без чанков обязан ответить честным отказом"
         )
+
+
+def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
+    """A1.3: лимит раундов — 4-й не начинается (поток цикла, детерминированно)."""
+    calls = []
+
+    def fake_ask(role_file, data_block):
+        calls.append(role_file)
+        round_no = int(re.search(r"Текущий раунд: (\d+)", data_block).group(1))
+        if role_file == "searcher.md":
+            return (
+                (
+                    f"kind: programs\nround: {round_no}\n\n## СПИСОК\n"
+                    "1. «Тестовая программа», Тестовый вуз — балл 100, шанс: надёжная\n"
+                    "Ориентир по статистике, не гарантия.\n"
+                ),
+                10,
+            )
+        return (
+            (
+                f"kind: remarks\nround: {round_no}\n\n## ЗАМЕЧАНИЯ\n"
+                "1. Тестовый вуз → Правила приёма → с. 1: условие не подтверждено\n"
+            ),
+            10,
+        )
+
+    monkeypatch.setattr(orchestrator, "_ask", fake_ask)
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    result = orchestrator.run_cycle("Проверка лимита раундов.")
+    assert result["rounds_used"] == config.MAX_ROUNDS
+    assert result["stop_reason"] == "max_rounds"
+    assert len(calls) == config.MAX_ROUNDS * 2
+
+
+def test_timeout_on_unreachable_endpoint(monkeypatch):
+    """A1.3: недоступный endpoint — понятная ошибка соединения после ретраев."""
+    from openai import APIConnectionError
+
+    monkeypatch.setenv("YANDEX_API_KEY", "test-key")
+    monkeypatch.setenv("YANDEX_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("YANDEX_MODEL_MAIN", "gpt://test/model")
+    monkeypatch.setattr(config, "TIMEOUT_SEC", 2)
+    with pytest.raises(APIConnectionError):
+        yandex.ask_role("layer.md", "проверка таймаута")
+
+
+def test_live_cycle_request_to_remarks(monkeypatch, tmp_path):
+    """A1.3: живой цикл на реальном API; полный 2-раундный прогон с учтёнными
+    замечаниями — после подключения MCP-инструментов (ТЗ 2-3 Александра)."""
+    if os.environ.get("RUN_LIVE_API") != "1":
+        pytest.skip("живой прогон A1.3: запустите с RUN_LIVE_API=1")
+    from dotenv import load_dotenv
+
+    load_dotenv(REPO_ROOT / ".env")
+    if not os.environ.get("YANDEX_API_KEY"):
+        pytest.skip("нет ключей в .env")
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    result = orchestrator.run_cycle("Ищу бюджет по информатике в Санкт-Петербурге.")
+    assert result["rounds_used"] >= 1
+    assert result["stop_reason"] in ("no_claims", "max_rounds")
+    assert result["total_tokens"] > 0
+    for name in ("request.md", "programs.md", "remarks.md"):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        assert validate_exchange(text) == []
 
 

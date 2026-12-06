@@ -1,4 +1,9 @@
-"""portfolio.py — валидация портфеля абитуриента по схеме portfolio v1 (SCHEMA.md)."""
+"""portfolio.py — валидация и файловые операции портфеля (portfolio v1, SCHEMA.md)."""
+
+import json
+from pathlib import Path
+
+PORTFOLIO_PATH = Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
 
 PORTFOLIO_FIELDS = (
     "ege_scores",
@@ -71,4 +76,33 @@ def validate_portfolio(data):
             errors.append(f"{key}: ожидалась строка")
 
     return errors
+
+
+def read_portfolio():
+    """Читает портфель с диска; файла нет или он пуст — None (портфель не создан)."""
+    if not PORTFOLIO_PATH.exists():
+        return None
+    text = PORTFOLIO_PATH.read_text(encoding="utf-8")
+    if not text.strip():
+        return None
+    data = json.loads(text)
+    errors = validate_portfolio(data)
+    if errors:
+        raise ValueError("портфель на диске не проходит схему: " + "; ".join(errors))
+    return data
+
+
+def write_portfolio(data):
+    """Валидирует портфель по схеме portfolio v1 и записывает на диск."""
+    errors = validate_portfolio(data)
+    if errors:
+        raise ValueError("портфель не проходит схему portfolio v1: " + "; ".join(errors))
+    PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
+
+
+def delete_portfolio():
+    """Удаляет файл портфеля; нет файла — FileNotFoundError (честный отказ)."""
+    PORTFOLIO_PATH.unlink()
 
