@@ -155,3 +155,80 @@ def test_dialog_delete_requires_confirmation(monkeypatch, tmp_path):
         chats.read_dialog(dialog_id)
     assert chats.list_dialogs() == []
 
+
+def test_m15_profile_extended_between_messages(monkeypatch, tmp_path):
+    """M1.5: чтение v1 → два диплома из разных сообщений → исправление балла →
+    смена кампании → повторное открытие; запись без подтверждения отклоняется."""
+    path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+
+    # чтение v1: существующий портфель читается со своими полями
+    v1 = portfolio_example()
+    portfolio.write_portfolio(v1, confirmed=True, actor="абитуриент")
+    assert portfolio.read_portfolio() == v1
+
+    # сообщение 1: диплом без деталей (v1-запись)
+    portfolio.update_portfolio_fields(
+        {"olympiads": [v1["olympiads"][0]]}, confirmed=True, actor="абитуриент"
+    )
+    # сообщение 2: второй диплом с v2-ключами (профиль, статус, год, класс,
+    # испытание для подтверждения диплома)
+    portfolio.update_portfolio_fields(
+        {
+            "olympiads": [
+                v1["olympiads"][0],
+                {
+                    "name": "Олимпиада РАНХиГС",
+                    "result": "победитель",
+                    "profile": "экономика",
+                    "status": "победитель",
+                    "year": 2026,
+                    "grade": 11,
+                    "exam_to_confirm": "обществознание",
+                },
+            ]
+        },
+        confirmed=True,
+        actor="абитуриент",
+    )
+    assert len(portfolio.read_portfolio()["olympiads"]) == 2
+
+    # исправление одного балла: остальной список экзаменов сохраняется
+    portfolio.update_portfolio_fields(
+        {
+            "exams": [
+                {"kind": "ege", "subject": "информатика", "year": 2026, "score": 82},
+                {"kind": "ege", "subject": "математика", "year": 2026, "score": 74},
+            ]
+        },
+        confirmed=True,
+        actor="абитуриент",
+    )
+    portfolio.update_portfolio_fields(
+        {
+            "exams": [
+                {"kind": "ege", "subject": "информатика", "year": 2026, "score": 90},
+                {"kind": "ege", "subject": "математика", "year": 2026, "score": 74},
+            ]
+        },
+        confirmed=True,
+        actor="абитуриент",
+    )
+    # смена кампании обновляет контекст расчёта
+    portfolio.update_portfolio_fields(
+        {"campaign": "приём 2027"}, confirmed=True, actor="абитуриент"
+    )
+
+    # повторное открытие: те же данные
+    profile = portfolio.read_portfolio()
+    assert profile["campaign"] == "приём 2027"
+    assert profile["exams"][0]["score"] == 90
+    assert profile["exams"][1]["score"] == 74
+    assert len(profile["olympiads"]) == 2
+
+    # запись без подтверждения отклоняется
+    with pytest.raises(ConfirmationRequired):
+        portfolio.update_portfolio_fields({"campaign": "приём 2028"})
+

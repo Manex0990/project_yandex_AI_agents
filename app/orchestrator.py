@@ -167,7 +167,7 @@ def _ask(role_file, data_block):
     return text, tokens
 
 
-def run_cycle(request_text, portfolio_text=""):
+def run_cycle(request_text, portfolio_text="", portfolio=None):
     """Цикл «Подборщик → programs.md → Юрист → remarks.md → пересборка» (D-09).
 
     Максимум MAX_ROUNDS раундов, лимит вызовов на агента — MAX_STEPS,
@@ -175,6 +175,8 @@ def run_cycle(request_text, portfolio_text=""):
     ответ — контролируемое завершение с пометкой, а не падение прогона.
     Возвращает: rounds_used, stop_reason, total_tokens.
     """
+    if portfolio is not None:
+        portfolio_text = json.dumps(portfolio, ensure_ascii=False)
     total_tokens = 0
     steps = {"searcher.md": 0, "layer.md": 0}
     _, errors = _write_exchange("request", 1, f"## ЗАПРОС\n{request_text.strip()}")
