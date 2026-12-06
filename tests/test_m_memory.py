@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import confirmations, portfolio
+from app.services import chats, confirmations, portfolio
 from app.services.confirmations import ConfirmationRequired
 from app.services.portfolio import validate_portfolio
 
@@ -114,4 +114,44 @@ def test_delete_without_confirmation_refused(monkeypatch, tmp_path):
     portfolio.delete_portfolio(confirmed=True, actor="абитуриент")
     assert not path.exists()
     assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_dialog_survives_restart(monkeypatch, tmp_path):
+    """M1.4: создать диалог → перезапуск → история на месте."""
+    monkeypatch.setattr(chats, "CHATS_DIR", tmp_path)
+    dialog_id = chats.create_dialog("Поступление в СПбГУ")
+    chats.append_message(dialog_id, "user", "Ищу бюджет по информатике", [])
+    chats.append_message(dialog_id, "assistant", "Данных для подбора нет.", [])
+    dialog = chats.read_dialog(dialog_id)
+    assert dialog["name"] == "Поступление в СПбГУ"
+    assert [message["role"] for message in dialog["messages"]] == ["user", "assistant"]
+    assert dialog["messages"][1]["text"] == "Данных для подбора нет."
+
+
+def test_dialog_list_shows_rename(monkeypatch, tmp_path):
+    """M1.4: переименование без флага → отказ; с флагом → видно в списке."""
+    monkeypatch.setattr(chats, "CHATS_DIR", tmp_path)
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    dialog_id = chats.create_dialog("Старое имя")
+    with pytest.raises(ConfirmationRequired):
+        chats.rename_dialog(dialog_id, "Новое имя")
+    chats.rename_dialog(dialog_id, "Новое имя", confirmed=True, actor="абитуриент")
+    listed = chats.list_dialogs()
+    assert [item["name"] for item in listed] == ["Новое имя"]
+
+
+def test_dialog_delete_requires_confirmation(monkeypatch, tmp_path):
+    """M1.4: удаление без флага → отказ; с флагом → диалог не читается."""
+    monkeypatch.setattr(chats, "CHATS_DIR", tmp_path)
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    dialog_id = chats.create_dialog("Диалог на удаление")
+    with pytest.raises(ConfirmationRequired):
+        chats.delete_dialog(dialog_id)
+    assert chats.read_dialog(dialog_id)["name"] == "Диалог на удаление"
+    chats.delete_dialog(dialog_id, confirmed=True, actor="абитуриент")
+    with pytest.raises(FileNotFoundError):
+        chats.read_dialog(dialog_id)
+    assert chats.list_dialogs() == []
 
