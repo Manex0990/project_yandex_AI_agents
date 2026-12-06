@@ -76,7 +76,8 @@ def validate_portfolio(data):
     else:
         for olympiad in olympiads:
             keys = set(olympiad) if isinstance(olympiad, dict) else set()
-            if not OLYMPIAD_REQUIRED <= keys or keys - OLYMPIAD_REQUIRED - OLYMPIAD_OPTIONAL:
+            extra = keys - OLYMPIAD_REQUIRED - OLYMPIAD_OPTIONAL
+            if not OLYMPIAD_REQUIRED <= keys or extra:
                 errors.append(
                     "олимпиада: обязательны name и result; дополнительно — "
                     "profile, status, year, grade, exam_to_confirm"
