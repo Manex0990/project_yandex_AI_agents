@@ -118,6 +118,7 @@ def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(orchestrator, "_ask", fake_ask)
+    monkeypatch.setattr(orchestrator, "_find_programs", lambda **kwargs: "[]")
     monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
     result = orchestrator.run_cycle("Проверка лимита раундов.")
     assert result["rounds_used"] == config.MAX_ROUNDS

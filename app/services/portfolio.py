@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from app.services import confirmations
+
 PORTFOLIO_PATH = Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
 
 PORTFOLIO_FIELDS = (
@@ -92,17 +94,28 @@ def read_portfolio():
     return data
 
 
-def write_portfolio(data):
-    """Валидирует портфель по схеме portfolio v1 и записывает на диск."""
+def write_portfolio(data, confirmed=False, actor="unknown"):
+    """Пишет портфель после подтверждения (D-10) и валидации portfolio v1.
+
+    Без confirmed=True — отказ ConfirmationRequired, файл не меняется;
+    подтверждённая запись логируется в data/logs/confirmations.jsonl.
+    """
+    confirmations.ensure_confirmed(confirmed, "write_portfolio")
     errors = validate_portfolio(data)
     if errors:
         raise ValueError("портфель не проходит схему portfolio v1: " + "; ".join(errors))
     PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
+    confirmations.log_confirmation(actor, "write_portfolio")
 
 
-def delete_portfolio():
-    """Удаляет файл портфеля; нет файла — FileNotFoundError (честный отказ)."""
+def delete_portfolio(confirmed=False, actor="unknown"):
+    """Удаляет портфель после подтверждения (D-10); нет файла — FileNotFoundError.
+
+    Подтверждённое удаление логируется в data/logs/confirmations.jsonl.
+    """
+    confirmations.ensure_confirmed(confirmed, "delete_portfolio")
     PORTFOLIO_PATH.unlink()
+    confirmations.log_confirmation(actor, "delete_portfolio")
 

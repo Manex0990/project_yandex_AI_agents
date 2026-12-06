@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from app.services import portfolio
+from app.services import confirmations, portfolio
+from app.services.confirmations import ConfirmationRequired
 from app.services.portfolio import validate_portfolio
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
@@ -39,30 +40,78 @@ def test_broken_portfolio_rejected(mutation):
 def test_portfolio_survives_restart(monkeypatch, tmp_path):
     """M1.2: создать → перезапустить → прочитать (файл — единственное хранилище)."""
     path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
     monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
     data = portfolio_example()
-    portfolio.write_portfolio(data)
+    portfolio.write_portfolio(data, confirmed=True)
     assert portfolio.read_portfolio() == data
 
 
 def test_portfolio_delete_then_absent(monkeypatch, tmp_path):
     """M1.2: удалить → перезапустить → не читается; повторное удаление — отказ."""
     path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
     monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
-    portfolio.write_portfolio(portfolio_example())
-    portfolio.delete_portfolio()
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    portfolio.write_portfolio(portfolio_example(), confirmed=True)
+    portfolio.delete_portfolio(confirmed=True)
     assert portfolio.read_portfolio() is None
     with pytest.raises(FileNotFoundError):
-        portfolio.delete_portfolio()
+        portfolio.delete_portfolio(confirmed=True)
 
 
 def test_write_rejects_invalid_portfolio(monkeypatch, tmp_path):
     """M1.2: невалидные данные не записываются и файл не появляется."""
     path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
     monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
     data = portfolio_example()
     data["benefits"].append("bonus_points")
     with pytest.raises(ValueError):
-        portfolio.write_portfolio(data)
+        portfolio.write_portfolio(data, confirmed=True)
     assert not path.exists()
+
+
+def test_write_without_confirmation_refused(monkeypatch, tmp_path):
+    """M1.3: запись без флага → отказ, файл и лог не создаются (D-10)."""
+    path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    with pytest.raises(ConfirmationRequired):
+        portfolio.write_portfolio(portfolio_example())
+    assert not path.exists()
+    assert not log.exists()
+
+
+def test_confirmed_write_logged(monkeypatch, tmp_path):
+    """M1.3: подтверждённая запись попадает в лог: кто, когда, что."""
+    path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    portfolio.write_portfolio(portfolio_example(), confirmed=True, actor="абитуриент")
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert records == [
+        {"who": "абитуриент", "when": records[0]["when"], "what": "write_portfolio"}
+    ]
+
+
+def test_delete_without_confirmation_refused(monkeypatch, tmp_path):
+    """M1.3: удаление без флага → отказ, файл цел; с флагом → удалён и залогирован."""
+    path = tmp_path / "portfolio.json"
+    log = tmp_path / "confirmations.jsonl"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    monkeypatch.setattr(confirmations, "LOG_PATH", log)
+    portfolio.write_portfolio(portfolio_example(), confirmed=True, actor="абитуриент")
+    log_before = log.read_text(encoding="utf-8")
+    with pytest.raises(ConfirmationRequired):
+        portfolio.delete_portfolio()
+    assert path.exists()
+    assert log.read_text(encoding="utf-8") == log_before
+    portfolio.delete_portfolio(confirmed=True, actor="абитуриент")
+    assert not path.exists()
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 2
 

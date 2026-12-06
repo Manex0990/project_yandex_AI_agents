@@ -84,18 +84,20 @@ def validate_exchange(text):
 def _find_programs(subjects=None, budget=None, city=None, direction=None):
     """Инструмент find_programs: подбор программ по фильтрам (ТЗ 2-3, B2.2).
 
-    Реализация — app/mcp_server.py Александра; пока её нет, возвращается
-    пометка «инструмент недоступен», и Подборщик отвечает честным отказом.
+    Реализация — app/mcp_server.py Александра; контракт его параметров:
+    ege_subjects (список предметов), city, funding («budget»/«paid»),
+    direction. Портфельный бюджет (true/false) отображается на funding.
     Таймаут MCP_TIMEOUT_SEC применит вызов через MCP-клиент (ТЗ 2-3).
     """
     try:
         from app.mcp_server import find_programs
     except ImportError:
         return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
+    funding = None if budget is None else ("budget" if budget else "paid")
     return find_programs(
-        subjects=subjects,
-        budget=budget,
+        ege_subjects=subjects,
         city=city,
+        funding=funding,
         direction=direction,
     )
 
