@@ -10,6 +10,7 @@ import pytest
 from app import config, orchestrator
 from app.orchestrator import validate_admission_options, validate_exchange
 from app.providers import yandex
+from app.services import sanitizer, scanner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "app" / "prompts"
@@ -247,6 +248,115 @@ def test_a16_paid_scenario_call_sequence(monkeypatch, tmp_path):
     assert result["options"]
     assert all(option["cost"]["rub"] == 300000 for option in result["options"])
     assert validate_admission_options(result["options"]) == []
+
+
+def test_a17_multiple_olympiads_variants(monkeypatch, tmp_path):
+    """A1.7: несколько олимпиад → вариант на каждое испытание."""
+    profile = admission_profile()
+    profile["olympiads"] = [
+        {
+            "name": "Технологическая олимпиада",
+            "result": "победитель",
+            "exam_to_confirm": "информатика",
+        },
+        {
+            "name": "Олимпиада РАНХиГС",
+            "result": "победитель",
+            "exam_to_confirm": "обществознание",
+        },
+    ]
+    seen_scores = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_scores.append(dict(ege_scores))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    result = orchestrator.admission_routes("hundred_points", profile)
+    assert result["calls"] == ["find_programs", "calc_score", "calc_score"]
+    competitions = " | ".join(option["competition"] for option in result["options"])
+    assert "информатика" in competitions
+    assert "обществознание" in competitions
+    assert seen_scores[0]["информатика"] == 100
+    assert seen_scores[1]["обществознание"] == 100
+
+
+def test_a17_score_update_rechecks(monkeypatch, tmp_path):
+    """A1.7: исправление подтверждающего балла — проверка для нового профиля."""
+    seen_scores = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_scores.append(dict(ege_scores))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    totals = []
+    for math_score in (74, 90):
+        profile = admission_profile()
+        profile["ege_scores"]["математика"] = math_score
+        result = orchestrator.admission_routes("hundred_points", profile)
+        # право на 100 баллов замещает балл по испытанию (информатика)
+        totals.append(result["options"][0]["score"]["total"])
+    assert totals == [245, 261]
+
+
+def test_a17_campaign_change_updates_options(monkeypatch, tmp_path):
+    """A1.7: смена кампании — варианты несут новую кампанию."""
+    for campaign in ("приём 2026", "приём 2027"):
+        profile = admission_profile()
+        profile["campaign"] = campaign
+        result = orchestrator.admission_routes("bvi", profile)
+        assert all(option["campaign"] == campaign for option in result["options"])
+
+
+def test_a17_achievements_with_quota(monkeypatch, tmp_path):
+    """A1.7: сочетание ИД и квоты — общий с ИД и отдельная квота."""
+    seen_achievements = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_achievements.append(list(achievements or ()))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()) + 10 * len(achievements or ()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    profile = admission_profile()
+    profile["declared_grounds"] = ["квота"]
+    result = orchestrator.admission_routes("full_match", profile)
+    general = next(
+        option for option in result["options"] if option["competition"] == "общий"
+    )
+    quota = next(
+        option for option in result["options"] if option["competition"] == "квота"
+    )
+    assert general["score"]["total"] == 247
+    assert quota["confirmation"] == "conditional"
+    assert seen_achievements == [["gto", "honors_document"]]
 
 
 def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):

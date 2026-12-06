@@ -112,12 +112,15 @@ def _find_programs(subjects=None, budget=None, city=None, direction=None):
     except ImportError:
         return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
     funding = None if budget is None else ("budget" if budget else "paid")
-    return find_programs(
-        ege_subjects=subjects,
-        city=city,
-        funding=funding,
-        direction=direction,
-    )
+    try:
+        return find_programs(
+            ege_subjects=subjects,
+            city=city,
+            funding=funding,
+            direction=direction,
+        )
+    except Exception as error:
+        return f"СБОЙ ИНСТРУМЕНТА find_programs: {error}"
 
 
 def _calc_score(university, ege_scores, achievements=None, year=2026, funding="budget"):
@@ -133,7 +136,17 @@ def _calc_score(university, ege_scores, achievements=None, year=2026, funding="b
             "breakdown": [],
             "unconfirmed_achievements": list(achievements or ()),
         }
-    return calc_score(university, ege_scores, achievements, year=year, funding=funding)
+    try:
+        return calc_score(university, ege_scores, achievements, year=year, funding=funding)
+    except Exception as error:
+        return {
+            "status": "unknown",
+            "message": f"сбой инструмента calc_score: {error}",
+            "university": university,
+            "total_score": None,
+            "breakdown": [],
+            "unconfirmed_achievements": list(achievements or ()),
+        }
 
 
 def _portfolio_filters(portfolio_text):
@@ -375,6 +388,7 @@ def admission_routes(intent, profile, universities=None):
     options = []
 
     def candidates(funding=None, with_subjects=True):
+        """find_programs по городам и направлениям; дубли — конфликт источников (ТЗ 3-7)."""
         calls.append("find_programs")
         subjects = (list(ege_scores) or None) if with_subjects else None
         cities = profile.get("cities") or [profile.get("city")]
@@ -393,19 +407,52 @@ def admission_routes(intent, profile, universities=None):
                     programs.extend(answer.get("programs", []))
                 else:
                     notices.append(f"find_programs: {answer}")
-        return programs
+        kept = []
+        conflicts = set()
+        seen = {}
+        for program in programs:
+            key = (program.get("university"), program.get("program"))
+            source = program.get("source")
+            if key in seen:
+                if source and seen[key].get("source") != source:
+                    conflicts.add(key)
+                    merged = seen[key].get("sources") or [seen[key].get("source")]
+                    seen[key]["sources"] = list(merged) + [source]
+                    notices.append(
+                        f"конфликт источников для «{program.get('program')}» "
+                        f"({program.get('university')}) — обе ссылки сохранены"
+                    )
+                continue
+            seen[key] = program
+            kept.append(program)
+        for program in kept:
+            if not program.get("source") and not program.get("sources"):
+                notices.append(
+                    f"«{program.get('program')}» ({program.get('university')}): "
+                    "источник отсутствует — вариант пропущен (пробел покрытия)"
+                )
+        kept = [
+            program for program in kept if program.get("source") or program.get("sources")
+        ]
+        return kept, conflicts
 
     if intent == "bvi":
-        for program in candidates(with_subjects=False):
+        kept, conflicts = candidates(with_subjects=False)
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            sources = program.get("sources") or [program.get("source")]
+            state = "unknown" if key in conflicts else "conditional"
+            conditions = (
+                "БВИ по диплому без вступительных испытаний; право требует "
+                "подтверждения документами"
+            )
+            if key in conflicts:
+                conditions = "конфликт источников — обе ссылки сохранены; " + conditions
             grounds_note = "; ".join(
                 f"{item.get('name')} ({item.get('result')}), "
                 f"испытание: {item['exam_to_confirm']}"
                 for item in olympiads
                 if item.get("exam_to_confirm")
-            )
-            conditions = (
-                "БВИ по диплому без вступительных испытаний; право требует "
-                "подтверждения документами"
             )
             if grounds_note:
                 conditions += f". Основание: {grounds_note}"
@@ -414,9 +461,9 @@ def admission_routes(intent, profile, universities=None):
                     program,
                     "БВИ",
                     profile,
-                    "conditional",
+                    state,
                     conditions,
-                    [program.get("source")],
+                    sources,
                 )
             )
 
@@ -424,16 +471,29 @@ def admission_routes(intent, profile, universities=None):
         notices.append(
             "rank_chances ещё не реализован — ранжирование подключается позже"
         )
-        pay_online = "paid" in [
-            item.lower() for item in profile.get("funding_preferences") or ()
-        ]
-        for program in candidates(funding=None):
-            sources = [program.get("source")]
+        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        pay_online = "paid" in preferences
+        if not pay_online:
+            notices.append("платные варианты пропущены — платное вне funding_preferences")
+        kept, conflicts = candidates(funding=None)
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            conflicted = key in conflicts
+            sources = program.get("sources") or [program.get("source")]
             score = _calc_score(
                 program.get("university"), ege_scores, achievements, funding="budget"
             )
             calls.append("calc_score")
-            state = "confirmed" if score.get("status") == "ok" else "unknown"
+            prefix = ""
+            state = "conditional"
+            if conflicted:
+                state = "unknown"
+                prefix = "конфликт источников — обе ссылки сохранены; "
+            elif score.get("status") == "coefficient_unconfirmed":
+                state = "unknown"
+                prefix = "коэффициент не подтверждён; "
+            elif score.get("status") == "ok":
+                state = "confirmed"
             if score.get("status") != "ok":
                 notices.append(
                     f"calc_score ({program.get('university')}): {score.get('message')}"
@@ -449,7 +509,7 @@ def admission_routes(intent, profile, universities=None):
                     "общий",
                     profile,
                     state,
-                    "расчёт по баллам ЕГЭ и ИД; условия проверит Юрист",
+                    prefix + "расчёт по баллам ЕГЭ и ИД; условия проверит Юрист",
                     sources + citations,
                     score={
                         "total": score.get("total_score"),
@@ -457,14 +517,20 @@ def admission_routes(intent, profile, universities=None):
                     },
                 )
             )
+            quota_conditions = (
+                prefix + "особая квота: основание требует подтверждения документами"
+            )
+            target_conditions = (
+                prefix + "целевое обучение: основание требует подтверждения договором"
+            )
             if pay_online:
                 options.append(
                     _admission_option(
                         program,
                         "платное",
                         profile,
-                        "conditional",
-                        "платное обучение; стоимость из каталога",
+                        "unknown" if conflicted else "conditional",
+                        prefix + "платное обучение; стоимость из каталога",
                         sources,
                         cost=_latest_cost(program),
                     )
@@ -476,8 +542,8 @@ def admission_routes(intent, profile, universities=None):
                             program,
                             "квота",
                             profile,
-                            "conditional",
-                            "особая квота: основание требует подтверждения документами",
+                            "unknown" if conflicted else "conditional",
+                            quota_conditions,
                             sources,
                         )
                     )
@@ -487,23 +553,23 @@ def admission_routes(intent, profile, universities=None):
                             program,
                             "целевой",
                             profile,
-                            "conditional",
-                            "целевое обучение: основание требует подтверждения договором",
+                            "unknown" if conflicted else "conditional",
+                            target_conditions,
                             sources,
                         )
                     )
 
     if intent == "hundred_points":
-        exam_to_confirm = next(
-            (
-                item.get("exam_to_confirm")
+        exams = sorted(
+            {
+                item["exam_to_confirm"]
                 for item in olympiads
                 if item.get("exam_to_confirm")
-            ),
-            None,
+            }
         )
-        for program in candidates(funding="budget"):
-            if exam_to_confirm is None:
+        kept, conflicts = candidates(funding="budget")
+        if not exams:
+            for program in kept:
                 options.append(
                     _admission_option(
                         program,
@@ -514,29 +580,34 @@ def admission_routes(intent, profile, universities=None):
                         [program.get("source")],
                     )
                 )
-                continue
-            ege_with_100 = {**ege_scores, exam_to_confirm: 100}
-            score = _calc_score(
-                program.get("university"), ege_with_100, achievements, funding="budget"
-            )
-            calls.append("calc_score")
-            options.append(
-                _admission_option(
-                    program,
-                    "общий (право на 100 баллов)",
-                    profile,
-                    "conditional",
-                    (
-                        f"право на 100 баллов по испытанию «{exam_to_confirm}» "
-                        "требует подтверждения дипломом"
-                    ),
-                    [program.get("source")],
-                    score={
-                        "total": score.get("total_score"),
-                        "breakdown": score.get("breakdown"),
-                    },
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            conflicted = key in conflicts
+            sources = program.get("sources") or [program.get("source")]
+            for exam in exams:
+                ege_with_100 = {**ege_scores, exam: 100}
+                score = _calc_score(
+                    program.get("university"), ege_with_100, achievements, funding="budget"
                 )
-            )
+                calls.append("calc_score")
+                state = "unknown" if conflicted else "conditional"
+                conditions = f"право на 100 баллов по испытанию «{exam}»"
+                if conflicted:
+                    conditions = "конфликт источников — обе ссылки сохранены; " + conditions
+                options.append(
+                    _admission_option(
+                        program,
+                        f"право на 100 баллов ({exam})",
+                        profile,
+                        state,
+                        conditions + "; требует подтверждения дипломом",
+                        sources,
+                        score={
+                            "total": score.get("total_score"),
+                            "breakdown": score.get("breakdown"),
+                        },
+                    )
+                )
 
     if intent == "narrow_achievements":
         for university in universities or ():
@@ -569,16 +640,23 @@ def admission_routes(intent, profile, universities=None):
             notices.append("укажите вузы для расчёта ИД (universities)")
 
     if intent == "paid":
-        for program in candidates(funding="paid"):
+        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        if "paid" not in preferences:
+            notices.append("платные варианты пропущены — платное вне funding_preferences")
+        kept, conflicts = candidates(funding="paid")
+        for program in kept:
             calls.append("cost")
+            key = (program.get("university"), program.get("program"))
+            sources = program.get("sources") or [program.get("source")]
+            state = "unknown" if key in conflicts else "conditional"
             options.append(
                 _admission_option(
                     program,
                     "платное",
                     profile,
-                    "conditional",
+                    state,
                     "платное обучение; стоимость из каталога",
-                    [program.get("source")],
+                    sources,
                     cost=_latest_cost(program),
                 )
             )
