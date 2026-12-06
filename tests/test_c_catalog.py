@@ -5,7 +5,10 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
+SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "Информатика": 89}
 
 
 def test_program_catalog_matches_control_totals():
@@ -81,7 +84,7 @@ def test_catalog_city_and_ege_have_separate_sources():
     assert confirmed == 79
 
 
-def test_find_programs_over_stdio():
+def test_catalog_tools_over_stdio():
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -96,7 +99,10 @@ def test_find_programs_over_stdio():
         ):
             await session.initialize()
             tools = await session.list_tools()
-            assert [tool.name for tool in tools.tools] == ["find_programs"]
+            assert {tool.name for tool in tools.tools} == {
+                "find_programs",
+                "calc_score",
+            }
 
             arguments = {
                 "city": " Санкт-Петербург ",
@@ -136,4 +142,74 @@ def test_find_programs_over_stdio():
             assert set(program["admissions"]["2024"]) == {"paid"}
             assert program["additional_entrance_exam"]
 
+            score = await session.call_tool(
+                "calc_score",
+                {
+                    "university": "СПбГУ",
+                    "ege_scores": SCORE_CASE_EGE,
+                    "achievements": ["techno_olymp_prize"],
+                    "funding": "paid",
+                },
+            )
+            assert not score.is_error
+            assert score.structured_content["total_score"] == 280
+            (achievement,) = score.structured_content["breakdown"]
+            assert achievement["citation"]["source"].endswith("#page=27")
+
     asyncio.run(check_catalog())
+
+
+@pytest.mark.parametrize(
+    ("university", "funding", "achievements", "expected"),
+    [
+        ("МГУ", "budget", [], 270),
+        ("МГУ", "budget", ["honors_document"], 276),
+        ("МГУ", "budget", ["honors_document", "gto", "final_essay"], 280),
+        ("СПбГУ", "paid", ["gto"], 280),
+        ("СПбГУ", "budget", ["techno_olymp_prize"], 280),
+        ("СПбГУ", "paid", ["gto", "techno_olymp_prize"], 280),
+        ("РАНХиГС", "paid", ["volunteering_100"], 273),
+        (
+            "РАНХиГС",
+            "budget",
+            ["honors_document", "honors_medal", "gto", "volunteering_100"],
+            280,
+        ),
+        (
+            "РАНХиГС",
+            "budget",
+            ["academy_philology_final_35", "academy_philology_final_prize"],
+            277,
+        ),
+        ("Осакский университет", "budget", ["gto"], None),
+    ],
+)
+def test_calc_score_matches_manual_cases(university, funding, achievements, expected):
+    from app.mcp_server import calc_score
+
+    result = calc_score(university, SCORE_CASE_EGE, achievements, funding=funding)
+    assert result["total_score"] == expected
+    if expected is None:
+        assert result["status"] == "coefficient_unconfirmed"
+        assert result["message"] == "коэффициент не подтверждён"
+        assert result["breakdown"] == []
+        return
+    assert result["status"] == "ok"
+    assert result["ege_score"] == 270
+    assert result["achievement_score"] == expected - 270
+    assert result["cap_citation"]["university"] == university
+    for item in result["breakdown"]:
+        citation = item["citation"]
+        assert citation["university"] == university and citation["document"].endswith(
+            ".pdf"
+        )
+        assert citation["source"].endswith(f"#page={citation['page']}")
+
+
+def test_calc_score_refuses_unsupported_achievement_or_year():
+    from app.mcp_server import calc_score
+
+    unsupported = calc_score("МГУ", SCORE_CASE_EGE, ["gto", "bvi"])
+    assert unsupported["unconfirmed_achievements"] == ["bvi"]
+    assert unsupported["total_score"] is None
+    assert calc_score("МГУ", SCORE_CASE_EGE, ["gto"], year=2027)["total_score"] is None
