@@ -887,12 +887,19 @@ font-size: 1.9rem;
     align-items: center;
     padding: 5px 12px;
     border-radius: var(--radius-pill);
-    background-color: var(--cat-medium-bg);
+    background-color: var(--bg-subtle);
     color: var(--cat-medium);
-    border: 1px solid var(--border);
+    border: 1px dashed var(--cat-medium);
     font-size: 0.75rem;
     font-weight: 600;
     white-space: nowrap;
+}
+
+.warning-details-box {
+    padding: 12px 14px;
+    border-radius: var(--radius-lg);
+    background-color: var(--cat-medium-bg);
+    border: 1px solid var(--border);
 }
 
 .program-details {
@@ -945,4 +952,8 @@ font-size: 1.9rem;
     gap: 4px;
     font-size: 0.88rem;
     color: var(--text-main);
+}
+
+.message p {
+    white-space: pre-wrap;
 }

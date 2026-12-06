@@ -358,17 +358,36 @@ document.addEventListener("DOMContentLoaded", () => {
                     session_id: currentSessionId || null,
                 }),
             });
-            const data = await response.json();
+
+            let data = {};
+            const contentType = response.headers.get("content-type") || "";
+            if (contentType.includes("application/json")) {
+                data = await response.json();
+            }
+
             typingNode.remove();
+
             if (!response.ok) {
-                appendMessage("assistant", data.error || "Ошибка обработки запроса", "error");
+                appendMessage("assistant", data.error || `Ошибка сервера (${response.status})`, "error");
                 return;
             }
             if (sessionInput && !currentSessionId && data.session_id) {
                 sessionInput.value = data.session_id;
             }
             const sources = Array.isArray(data.sources) ? data.sources : [];
-            appendMessage("assistant", data.reply || "Данных нет", "", sources);
+            const msgNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);
+
+            if (Array.isArray(data.programs) && data.programs.length > 0 && msgNode) {
+                const actionWrap = document.createElement("div");
+                actionWrap.className = "message-sources";
+                const programsLink = document.createElement("a");
+                programsLink.href = "/programs";
+                programsLink.className = "btn btn-sm btn-pill-outline";
+                programsLink.textContent = `Открыть подобранные программы (${data.programs.length})`;
+                actionWrap.appendChild(programsLink);
+                msgNode.appendChild(actionWrap);
+            }
+
             renderSidebarSources(sources);
             loadSessions();
         } catch (_err) {

@@ -17,12 +17,15 @@
             <span class="category-badge badge-ambitious">Амбициозная</span>
             {% endif %}
 
-            {# Резерв разметки под бейджи ТЗ 3-1 (отображаются только по флагу бэкенда) #}
             {% if program.conditions_unverified %}
-            <span class="warning-badge" data-badge="conditions-unverified">Условия не проверены</span>
+            <span class="warning-badge" data-badge="conditions-unverified" title="Условия приёма не подтверждены актуальным документом">
+                Условия не проверены
+            </span>
             {% endif %}
             {% if program.id_coeff_unverified %}
-            <span class="warning-badge" data-badge="id-coeff-unverified">Коэффициент ИД не подтверждён</span>
+            <span class="warning-badge" data-badge="id-coeff-unverified" title="Учёт индивидуальных достижений требует уточнения в приёмной комиссии">
+                Коэффициент ИД не подтверждён
+            </span>
             {% endif %}
         </div>
     </div>
@@ -56,6 +59,26 @@
         </summary>
 
         <div class="program-details-body">
+            {% if program.conditions_unverified or program.id_coeff_unverified or program.warnings %}
+            <div class="details-block warning-details-box">
+                <span class="metric-label">На что обратить внимание</span>
+                <ul class="conditions-list">
+                    {% if program.warnings %}
+                        {% for warn in program.warnings %}
+                        <li>{{ warn }}</li>
+                        {% endfor %}
+                    {% else %}
+                        {% if program.conditions_unverified %}
+                        <li>Актуальные минимальные баллы или перечень ЕГЭ требуют сверки с приказом приёмной комиссии.</li>
+                        {% endif %}
+                        {% if program.id_coeff_unverified %}
+                        <li>Баллы за индивидуальные достижения не подтверждены — в расчёте не учтены.</li>
+                        {% endif %}
+                    {% endif %}
+                </ul>
+            </div>
+            {% endif %}
+
             <div class="details-block">
                 <span class="metric-label">Ключевые условия приёма</span>
                 {% if program.conditions %}

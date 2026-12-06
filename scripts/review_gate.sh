@@ -30,7 +30,7 @@ fi
 
 # ── Шаг 1: ruff check ──────────────────────────────────────────────
 echo "Шаг 1/2: ruff check"
-if ruff check "${DIRS[@]}"; then
+if ruff check app tests scripts; then
     echo "[OK] ruff check passed"
 else
     echo ""

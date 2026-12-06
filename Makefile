@@ -7,7 +7,7 @@ run:
 	flask --app app run --debug
 
 check:
-	ruff check app tests
+	ruff check app tests scripts
 
 test:
 	pytest -q
