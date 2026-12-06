@@ -4,7 +4,8 @@
 > переименовывать: на них завязаны промпты, тесты и ТЗ всех троих участников.
 > Новое имя модуля или зависимость — сначала запись в docs/DECISIONS.md, потом
 > строка здесь. Владелец файла — Арсений; правки — только по ТЗ с записью
-> в docs/DECISIONS.md. Обновлён: 2026-12-03 (каркас репозитория — D-18).
+> в docs/DECISIONS.md. Обновлён: 2026-12-03 (каркас — D-18, config.py — D-23,
+> имена файлов промптов — D-24).
 
 ## 1. Термины
 
@@ -46,7 +47,7 @@
 
 | Имя | Что это |
 | --- | --- |
-| app/prompts/ | промпт-шаблоны двух ролей (два файла, имена ролей — отсюда) |
+| app/prompts/ | промпт-шаблоны двух ролей: searcher.md (Подборщик), layer.md (Юрист) — имена файлов по D-24 |
 | app/providers/ | слой провайдеров LLM: модель вызывается только через него |
 | app/search.py | векторный поиск по корпусу (fallback BM25) |
 | scripts/split_pages.py | постраничная разрезка корпуса |
@@ -72,6 +73,7 @@
 | app/services/ | логика без HTTP (Арсений): portfolio.py, confirmations.py, chats.py, sanitizer.py, scanner.py, injection_patterns.txt |
 | app/templates/ | Jinja2-шаблоны (Юля): base.html, chat.html, health.html, portfolio.html, programs.html, program_card.html |
 | app/static/ | статика интерфейса (Юля): css/style.css, js/main.js — чат без перезагрузки страницы |
+| app/config.py | лимиты и таймауты цикла агентов и вызовов модели (D-23); секреты — в .env, не здесь |
 | app/orchestrator.py | цикл Подборщик ↔ Юрист через exchange/ (максимум 3 раунда, D-09) |
 | app/mcp_server.py | собственный MCP-сервер (stdio) с find_programs, calc_score, rank_chances |
 | app/providers/yandex.py, app/providers/embeddings.py | клиенты Yandex AI Studio: чатные модели и Text Embeddings v2 |
