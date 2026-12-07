@@ -1,32 +1,21 @@
 """Эндпоинты чата: GET /chat, GET /chat/sessions и POST /chat/send."""
 
 import uuid
-from datetime import UTC, datetime
 
 from flask import Blueprint, jsonify, render_template, request
 
+from app.services import chats as chat_store
+
 chat_bp = Blueprint("chat", __name__)
 
-# In-memory хранилище сессий (chats.py пуст — стоп-условие ТЗ 2-1)
-_sessions: dict[str, list[dict]] = {}
 
-
-def _list_sessions() -> list[dict]:
-    """Список сессий для боковой панели."""
-    now = datetime.now(UTC)
-    result = []
-    for sid, messages in _sessions.items():
-        first_user_text = ""
-        for m in messages:
-            if m["role"] == "user":
-                first_user_text = m["text"][:60]
-                break
-        result.append({
-            "id": sid,
-            "title": first_user_text or "Новый диалог",
-            "updated": now.isoformat(),
-        })
-    return result
+def _get_or_create_session(session_id):
+    """Возвращает session_id — существующий или новый."""
+    if session_id and chat_store.list_sessions():
+        for s in chat_store.list_sessions():
+            if s["id"] == session_id:
+                return session_id
+    return chat_store.create_session()
 
 
 @chat_bp.route("/chat")
@@ -35,8 +24,8 @@ def chat():
     session_id = request.args.get("session_id")
     messages = []
     sources = []
-    if session_id and session_id in _sessions:
-        messages = _sessions[session_id]
+    if session_id:
+        messages = chat_store.get_session_history(session_id)
         for msg in reversed(messages):
             if msg["role"] == "assistant":
                 sources = msg.get("sources", [])
@@ -47,19 +36,19 @@ def chat():
         messages=messages,
         sources=sources,
         session_id=session_id,
-        sessions=_list_sessions(),
+        sessions=chat_store.list_sessions(),
     )
 
 
 @chat_bp.route("/chat/sessions")
 def chat_sessions():
     """Список сессий для JS."""
-    return jsonify({"sessions": _list_sessions()})
+    return jsonify({"sessions": chat_store.list_sessions()})
 
 
 @chat_bp.route("/chat/send", methods=["POST"])
 def chat_send():
-    """Отправка сообщения в чат (заглушка до подключения оркестратора)."""
+    """Отправка сообщения: сохраняет в сессию, вызывает оркестратор."""
     data = request.get_json(silent=True) or {}
     message = str(data.get("message", "")).strip()
     if not message:
@@ -69,19 +58,27 @@ def chat_send():
     if not session_id:
         session_id = str(uuid.uuid4())
 
-    if session_id not in _sessions:
-        _sessions[session_id] = []
+    session_id = _get_or_create_session(session_id)
 
-    _sessions[session_id].append({"role": "user", "text": message})
+    # Сохраняем сообщение пользователя
+    chat_store.add_message(session_id, "user", message)
 
-    reply = "Это заглушка. Ответ будет доступен в следующих версиях."
-    sources: list[dict] = []
+    # Вызываем оркестратор
+    try:
+        from app.orchestrator import run_cycle
 
-    _sessions[session_id].append({
-        "role": "assistant",
-        "text": reply,
-        "sources": sources,
-    })
+        result = run_cycle(message)
+        reply = (
+            result.get("stop_reason", "цикл завершён")
+            + f" ({result.get('rounds_used', 0)} раундов)"
+        )
+        sources: list[dict] = []
+    except Exception as exc:
+        reply = f"Ошибка оркестратора: {exc}"
+        sources = []
+
+    # Сохраняем ответ ассистента
+    chat_store.add_message(session_id, "assistant", reply, sources)
 
     return jsonify({
         "reply": reply,

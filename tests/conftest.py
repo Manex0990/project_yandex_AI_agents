@@ -1,20 +1,48 @@
-"""Общие фикстуры для pytest."""
+"""conftest.py — ранняя подмена openai/yandex/orchestrator для тестов."""
 
-import os
 import sys
+from types import ModuleType
 
-# Добавляем корень репозитория в sys.path для импорта app
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from app import create_app
+import pytest
 
 
-def pytest_configure():
-    """Глобальная настройка pytest."""
+def pytest_configure(config):
+    """Подменяем openai до сборки тестов (до импорта orchestrator)."""
+    mock_openai = ModuleType("openai")
+    mock_openai.OpenAI = type("OpenAI", (), {})
+    sys.modules["openai"] = mock_openai
 
 
-def get_client():
-    """Создаёт тестовый клиент Flask."""
-    app = create_app()
-    app.config["TESTING"] = True
-    return app.test_client()
+@pytest.fixture(autouse=True)
+def _mock_orchestrator():
+    """Подменяем orchestrator на заглушку для всех тестов."""
+    mock_yandex = ModuleType("app.providers.yandex")
+    mock_yandex.ask_role = lambda role_file, data_block: ("mock", 0)
+    sys.modules["app.providers.yandex"] = mock_yandex
+
+    mock_orchestrator = ModuleType("app.orchestrator")
+    mock_orchestrator.run_cycle = lambda request_text: {
+        "rounds_used": 1,
+        "stop_reason": "mock",
+        "total_tokens": 0,
+    }
+    mock_orchestrator.validate_exchange = lambda text: []
+    mock_orchestrator._find_programs = lambda **kwargs: "mock"
+    mock_orchestrator._portfolio_filters = lambda text: {}
+    mock_orchestrator._tool_data_block = lambda text: "mock"
+    mock_orchestrator._strip_fences = lambda text: text
+    mock_orchestrator._write_exchange = lambda kind, round_no, body: (body, [])
+    mock_orchestrator._ask = lambda role_file, data_block: ("mock", 0)
+    mock_orchestrator.EXCHANGE = None
+    mock_orchestrator.EXCHANGE_NAMES = {}
+    mock_orchestrator.KIND_SECTION = {}
+    mock_orchestrator.HEADER_FIELDS = ()
+    mock_orchestrator.CITATION_RE = None
+    sys.modules["app.orchestrator"] = mock_orchestrator
+
+    yield
+
+    # Восстановление после теста
+    for mod in ("app.providers.yandex", "app.orchestrator"):
+        if mod in sys.modules:
+            del sys.modules[mod]

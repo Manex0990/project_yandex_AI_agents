@@ -3,7 +3,8 @@
 import json
 from pathlib import Path
 
-PORTFOLIO_PATH = Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
+_data_dir = Path(__file__).resolve().parents[2] / "data" / "memory"
+PORTFOLIO_PATH = _data_dir / "portfolio.json"
 
 PORTFOLIO_FIELDS = (
     "ege_scores",
@@ -96,7 +97,9 @@ def write_portfolio(data):
     """Валидирует портфель по схеме portfolio v1 и записывает на диск."""
     errors = validate_portfolio(data)
     if errors:
-        raise ValueError("портфель не проходит схему portfolio v1: " + "; ".join(errors))
+        msg = "портфель не проходит схему portfolio v1: "
+        msg += "; ".join(errors)
+        raise ValueError(msg)
     PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")

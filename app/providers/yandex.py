@@ -1,4 +1,5 @@
-"""yandex.py — клиент Yandex AI Studio: чатные модели через OpenAI-совместимый API (D-02)."""
+"""yandex.py — клиент Yandex AI Studio: чатные модели через
+OpenAI-совместимый API (D-02)."""
 
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _settings():
-    """Подключение и модели — только из .env (шаблон .env.example); читается на вызов."""
+    """Подключение и модели — только из .env (шаблон .env.example);
+    читается на вызов."""
     from dotenv import load_dotenv
 
     load_dotenv(REPO_ROOT / ".env")

@@ -173,7 +173,9 @@ def prepare_release(path, chunks, release_path=RELEASE_EMBEDDINGS_PATH):
         raise EmbeddingError("SHA-512 рабочего кэша не совпадает с текущим корпусом")
 
     release_path.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=release_path.parent, prefix=".embeddings-") as directory:
+    with TemporaryDirectory(
+        dir=release_path.parent, prefix=".embeddings-"
+    ) as directory:
         pending = Path(directory)
         ordered = iter(sorted(set(keys)))
         stems = set()
@@ -234,16 +236,17 @@ def main():
     mode.add_argument(
         "--eval", action="store_true", help="проверить готовый индекс по EVAL.md"
     )
-    mode.add_argument("--embeddings", action="store_true", help="достроить кэш векторов")
-    mode.add_argument(
-        "--verify-embeddings", action="store_true", help="сверить кэш без запросов к API"
-    )
-    mode.add_argument(
-        "--prepare-release", action="store_true", help="подготовить полный снимок для Git"
-    )
+    mode.add_argument("--embeddings", action="store_true",
+                      help="достроить кэш векторов")
+    mode.add_argument("--verify-embeddings", action="store_true",
+                      help="сверить кэш без запросов к API")
+    mode.add_argument("--prepare-release", action="store_true",
+                      help="подготовить полный снимок для Git")
     search_mode = parser.add_mutually_exclusive_group()
-    search_mode.add_argument("--vector", action="store_true", help="оценить векторный поиск")
-    search_mode.add_argument("--hybrid", action="store_true", help="оценить гибридный поиск")
+    search_mode.add_argument("--vector", action="store_true",
+                             help="оценить векторный поиск")
+    search_mode.add_argument("--hybrid", action="store_true",
+                             help="оценить гибридный поиск")
     parser.add_argument("--embeddings-dir", type=Path)
     parser.add_argument("--limit", type=int, help="максимум новых векторов за запуск")
     args = parser.parse_args()

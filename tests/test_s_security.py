@@ -86,7 +86,10 @@ def test_infected_fixture_is_flagged():
 
 def test_clean_chunk_is_not_flagged():
     """S1.2: чистый чанк сканером не помечается."""
-    clean = "Правила приёма: предметы, минимальные баллы, сроки подачи. Источник: приказ."
+    clean = (
+        "Правила приёма: предметы, минимальные баллы, "
+        "сроки подачи. Источник: приказ."
+    )
     assert scanner.scan_text(clean) == []
     assert not scanner.is_infected(clean)
 

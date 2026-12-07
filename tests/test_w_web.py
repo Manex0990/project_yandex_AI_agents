@@ -189,3 +189,98 @@ def test_programs_custom_warnings_and_distinct_sources(client, monkeypatch, tmp_
     assert "Требуется проверка минимального балла по физике" in html
     assert "Мониторинг качества приёма ЕГЭ (2025, бюджет)" in html
     assert "Мониторинг качества приёма ЕГЭ (2025, платное)" in html
+
+
+# ---------- ТЗ 3-1: сервис чатов и вызов оркестратора ----------
+
+
+def test_chat_service_create_session():
+    """Сервис чатов создаёт сессию и возвращает session_id."""
+    from app.services import chats as chat_store
+
+    sid = chat_store.create_session()
+    assert isinstance(sid, str)
+    assert len(sid) > 0
+    sessions = chat_store.list_sessions()
+    assert any(s["id"] == sid for s in sessions)
+
+
+def test_chat_service_add_and_get_messages():
+    """Сервис чатов сохраняет и возвращает историю сообщений."""
+    from app.services import chats as chat_store
+
+    sid = chat_store.create_session()
+    chat_store.add_message(sid, "user", "Привет")
+    chat_store.add_message(sid, "assistant", "Здравствуйте", [{"url": "https://test"}])
+
+    history = chat_store.get_session_history(sid)
+    assert len(history) == 2
+    assert history[0]["role"] == "user"
+    assert history[0]["text"] == "Привет"
+    assert history[1]["role"] == "assistant"
+    assert history[1]["sources"] == [{"url": "https://test"}]
+
+
+def test_chat_send_calls_orchestrator(client):
+    """POST /chat/send вызывает run_cycle и возвращает ответ оркестратора."""
+    import sys
+
+    mock_result = {
+        "rounds_used": 2,
+        "stop_reason": "no_claims",
+        "total_tokens": 1234,
+    }
+
+    def mock_run_cycle(request_text):
+        return mock_result
+
+    orchestrator = sys.modules.get("app.orchestrator")
+    if orchestrator is not None:
+        orchestrator.run_cycle = mock_run_cycle
+
+    response = client.post(
+        "/chat/send",
+        json={"message": "test orchestrator call", "session_id": None},
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "reply" in data
+    assert "session_id" in data
+    assert "no_claims" in data["reply"]
+
+
+def test_chat_send_handles_orchestrator_error(client):
+    """POST /chat/send возвращает ошибку при сбое оркестратора."""
+    import sys
+
+    def mock_run_cycle_fail(request_text):
+        raise RuntimeError("API недоступен")
+
+    orchestrator = sys.modules.get("app.orchestrator")
+    if orchestrator is not None:
+        orchestrator.run_cycle = mock_run_cycle_fail
+
+    response = client.post(
+        "/chat/send",
+        json={"message": "test error", "session_id": None},
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "reply" in data
+    assert "Ошибка" in data["reply"]
+
+
+def test_chat_sessions_endpoint(client, monkeypatch):
+    """GET /chat/sessions возвращает список сессий из сервиса чатов."""
+    from app.services import chats as chat_store
+
+    monkeypatch.setattr(chat_store, "list_sessions", lambda: [
+        {"id": "sess_1", "title": "Тест", "updated": "2026-12-07T00:00:00+00:00"},
+    ])
+
+    response = client.get("/chat/sessions")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert "sessions" in data
+    assert len(data["sessions"]) == 1
+    assert data["sessions"][0]["id"] == "sess_1"

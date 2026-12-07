@@ -191,7 +191,9 @@ class VectorIndex:
         return self.rank_vector(vector, top_k, eligible)
 
     def search(self, query, top_k=5):
-        return [dict(self.chunks[index], score=score) for index, score in self.rank(query, top_k)]
+        ranks = self.rank(query, top_k)
+        return [dict(self.chunks[index], score=score)
+                for index, score in ranks]
 
 
 def normalize(text):
@@ -268,7 +270,9 @@ class BM25Index:
         return [(index, scores[index]) for index in best]
 
     def search(self, query, top_k=5):
-        return [dict(self.chunks[index], score=score) for index, score in self.rank(query, top_k)]
+        ranks = self.rank(query, top_k)
+        return [dict(self.chunks[index], score=score)
+                for index, score in ranks]
 
 
 class CorpusSearch:
@@ -292,7 +296,9 @@ class CorpusSearch:
                 if not self.fallback:
                     raise
         if semantic is None:
-            return [dict(self.chunks[index], score=score) for index, score in lexical[:top_k]]
+            ranked = lexical[:top_k]
+            return [dict(self.chunks[index], score=score)
+                    for index, score in ranked]
         scores = defaultdict(float)
         # BM25 получает больший вес для номеров приказов и названий вузов.
         for weight, ranking in ((0.7, lexical), (0.3, semantic)):
@@ -317,14 +323,21 @@ class CorpusSearch:
         if university is not None:
             name = normalize(university.strip())
             organizations = {bm25.organizations.get(name, university.strip())}
-        years = {str(year)} if year is not None else set(QUERY_YEAR.findall(normalize(query)))
+        years = set()
+        if year is not None:
+            years.add(str(year))
+        else:
+            years = set(QUERY_YEAR.findall(normalize(query)))
         eligible = None
         if organizations or years:
             eligible = {
                 index
                 for index, chunk in enumerate(self.chunks)
-                if (not organizations or chunk["university"] in organizations)
-                and (not years or years.intersection(DOCUMENT_YEAR.findall(chunk["document"])))
+                if (not organizations
+                    or chunk["university"] in organizations)
+                and (not years
+                    or years.intersection(
+                        DOCUMENT_YEAR.findall(chunk["document"])))
             }
             if not eligible:
                 return no_data
@@ -332,7 +345,8 @@ class CorpusSearch:
         lexical = bm25.rank(query, max(25, top_k), eligible)
         if not lexical or lexical[0][1] < MIN_BM25_SCORE:
             return no_data
-        return {"status": "ok", "chunks": self.ranked_chunks(query, top_k, lexical, eligible)}
+        result = self.ranked_chunks(query, top_k, lexical, eligible)
+        return {"status": "ok", "chunks": result}
 
 
 def load_search(path=RELEASE_EMBEDDINGS_PATH, *, use_embeddings=True):
