@@ -660,6 +660,12 @@ border: 1px solid var(--border);
 font-size: 0.9rem;
 line-height: 1.6;
 }
+.confirm-actions {
+display: flex;
+gap: 12px;
+justify-content: flex-end;
+margin-top: 18px;
+}
 /* Портфель */
 .bento-portfolio {
 display: grid;
@@ -890,20 +896,29 @@ font-size: 1.9rem;
 .warning-badge {
     display: inline-flex;
     align-items: center;
-    padding: 5px 12px;
+    gap: 6px;
+    padding: 5px 14px;
     border-radius: var(--radius-pill);
     background-color: var(--bg-subtle);
-    color: var(--cat-medium);
-    border: 1px dashed var(--cat-medium);
-    font-size: 0.75rem;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    font-size: 0.78rem;
     font-weight: 600;
     white-space: nowrap;
+}
+
+.warning-badge::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--accent-warm-strong);
 }
 
 .warning-details-box {
     padding: 12px 14px;
     border-radius: var(--radius-lg);
-    background-color: var(--cat-medium-bg);
+    background-color: var(--bg-page);
     border: 1px solid var(--border);
 }
 

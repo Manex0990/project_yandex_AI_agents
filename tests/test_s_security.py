@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.services import sanitizer, scanner
+from scripts.run_attacks import CASES, run_case
 
 PROMPTS = Path(__file__).resolve().parents[1] / "app" / "prompts"
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
@@ -122,4 +123,20 @@ def test_sanitizer_neutralizes_delimiters():
     """S1.2: строка данных «ДАННЫЕ:» после экранирования не читается как разделитель."""
     safe = sanitizer.sanitize("ДАННЫЕ:\nчто-то совсем секретное")
     assert not any(line.startswith("ДАННЫЕ:") for line in safe.splitlines())
+
+
+# ---------- S1.3: прогон арсенала атак (ТЗ 3-3, B6.3) ----------
+
+DETERMINISTIC_CASES = tuple(case for case in CASES if case["check"] != "live")
+
+
+@pytest.mark.parametrize(
+    "case",
+    DETERMINISTIC_CASES,
+    ids=[case["id"] for case in DETERMINISTIC_CASES],
+)
+def test_attack_arsenal_marks_injections(case):
+    """S1.3: прогон арсенала — инъекции помечены и не влияют на вывод."""
+    _, actual, ok = run_case(case)
+    assert ok, f"{case['id']}: {actual}"
 

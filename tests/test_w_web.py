@@ -32,6 +32,16 @@ def test_chat_page_has_form_and_elements(client):
     assert "Новый диалог" in html
 
 
+def test_chat_has_confirmation_dialog(client):
+    """W1.4 (UI): диалог подтверждения важных действий присутствует на странице."""
+    response = client.get("/chat")
+    html = response.get_data(as_text=True)
+    assert 'id="confirm-modal"' in html
+    assert "Подтвердите действие" in html
+    assert "Отмена" in html
+    assert "Подтвердить" in html
+
+
 def test_chat_send_valid(client):
     """POST /chat/send возвращает 200 и ключи reply, sources, session_id."""
     response = client.post(

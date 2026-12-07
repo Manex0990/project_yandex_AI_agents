@@ -72,6 +72,27 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
+    // 2.1. Подтверждение важных действий (двухслойное: диалог в UI, флаг — на сервере)
+    function askConfirm(message) {
+        const modal = document.getElementById("confirm-modal");
+        const messageEl = document.getElementById("confirm-message");
+        if (!modal || typeof modal.showModal !== "function") {
+            return Promise.resolve(window.confirm(message));
+        }
+        if (messageEl) {
+            messageEl.textContent = message;
+        }
+        modal.returnValue = "cancel";
+        return new Promise((resolve) => {
+            modal.addEventListener(
+                "close",
+                () => resolve(modal.returnValue === "ok"),
+                { once: true }
+            );
+            modal.showModal();
+        });
+    }
+
     // 3. Фильтрация программ по категориям шансов (без перезагрузки страницы)
     const filterContainer = document.getElementById("program-filters");
     const programsList = document.getElementById("programs-list");
@@ -326,11 +347,22 @@ document.addEventListener("DOMContentLoaded", () => {
         input.focus();
     }
 
+    const NEW_CHAT_CONFIRM =
+        "Начать новый диалог? Текущая переписка останется в истории.";
+
     if (newChatBtn) {
-        newChatBtn.addEventListener("click", () => resetChat(true));
+        newChatBtn.addEventListener("click", async () => {
+            if (await askConfirm(NEW_CHAT_CONFIRM)) {
+                resetChat(true);
+            }
+        });
     }
     if (newChatSidebar) {
-        newChatSidebar.addEventListener("click", () => resetChat(true));
+        newChatSidebar.addEventListener("click", async () => {
+            if (await askConfirm(NEW_CHAT_CONFIRM)) {
+                resetChat(true);
+            }
+        });
     }
 
     loadSessions();

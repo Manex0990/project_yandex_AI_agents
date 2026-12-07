@@ -84,6 +84,16 @@
             <div class="source-modal-body" id="modal-source-body"></div>
         </div>
     </dialog>
+    <dialog id="confirm-modal" class="source-modal">
+        <form method="dialog" class="source-modal-inner">
+            <h3>Подтвердите действие</h3>
+            <p class="empty" id="confirm-message">Действие выполнится только после подтверждения.</p>
+            <div class="confirm-actions">
+                <button type="submit" class="btn btn-sm btn-pill-outline" value="cancel">Отмена</button>
+                <button type="submit" class="btn btn-sm btn-pill-accent" value="ok">Подтвердить</button>
+            </div>
+        </form>
+    </dialog>
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </body>
 </html>

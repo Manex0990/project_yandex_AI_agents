@@ -81,6 +81,7 @@ http://127.0.0
 - **Smoke-тесты:** `make test` (или `python -m pytest -q`)
 - **Проверка стиля:** `make check` (или `python -m ruff check app tests`)
 - **Полная петля качества (ruff + pytest):** `make gate` (или `bash scripts/review_gate.sh` в Git Bash)
+- **Прогон арсенала атак (B6.3, ТЗ 3-3):** `python -m scripts.run_attacks` (протокол — `docs/attack_protocol.md`)
 
 > **Перед коммитом / мержем:** всегда запускайте полную петлю качества (`make gate` или `bash scripts/review_gate.sh`) — она последовательно проверит стиль (`ruff check`) и тесты (`pytest -q`) и остановится при первой ошибке.
 
