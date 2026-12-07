@@ -81,7 +81,7 @@ def validate_exchange(text):
     return errors
 
 
-def _find_programs(subjects=None, budget=None, city=None, direction=None):
+def _find_programs(ege_subjects=None, city=None, funding=None, direction=None):
     """Инструмент find_programs: подбор программ по фильтрам (ТЗ 2-3, B2.2).
 
     Реализация — app/mcp_server.py Александра; пока её нет, возвращается
@@ -93,9 +93,9 @@ def _find_programs(subjects=None, budget=None, city=None, direction=None):
     except ImportError:
         return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
     return find_programs(
-        subjects=subjects,
-        budget=budget,
+        ege_subjects=ege_subjects,
         city=city,
+        funding=funding,
         direction=direction,
     )
 
@@ -110,10 +110,14 @@ def _portfolio_filters(portfolio_text):
         return {}
     filters = {}
     if isinstance(portfolio.get("ege_scores"), dict):
-        filters["subjects"] = list(portfolio["ege_scores"])
-    for key in ("budget", "city", "direction"):
+        filters["ege_subjects"] = list(portfolio["ege_scores"])
+    for key in ("city", "direction"):
         if key in portfolio:
             filters[key] = portfolio[key]
+    if portfolio.get("budget") is True:
+        filters["funding"] = "budget"
+    elif portfolio.get("budget") is False:
+        filters["funding"] = "paid"
     return filters
 
 

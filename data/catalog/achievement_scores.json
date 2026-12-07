@@ -1,0 +1,55 @@
+[
+  {
+    "university": "МГУ",
+    "aliases": ["Московский государственный университет имени М.В. Ломоносова"],
+    "year": 2026,
+    "funding": ["budget", "paid"],
+    "document": "МГУ — Правила приёма 2026.pdf",
+    "source": "https://cpk.msu.ru/files/2026/rules.pdf",
+    "cap": 10,
+    "cap_page": 21,
+    "cap_section": "28",
+    "achievements": {
+      "honors_document": {"points": 6, "page": 20, "section": "28"},
+      "gto": {"points": 2, "page": 21, "section": "28"},
+      "final_essay": {"points": 2, "page": 21, "section": "28"}
+    }
+  },
+  {
+    "university": "СПбГУ",
+    "aliases": ["Санкт-Петербургский государственный университет"],
+    "year": 2026,
+    "funding": ["budget", "paid"],
+    "document": "СПбГУ — Правила приёма 2026.pdf",
+    "source": "https://abiturient.spbu.ru/medialibrary/ru/2026/pravila_priema_2026.pdf",
+    "cap": 10,
+    "cap_page": 25,
+    "cap_section": "7.25.1.1",
+    "achievements": {
+      "honors_document": {"points": 10, "page": 25, "section": "7.26.1", "group": "general"},
+      "gto": {"points": 10, "page": 26, "section": "7.26.4", "group": "general"},
+      "abilimpics": {"points": 10, "page": 26, "section": "7.26.6", "group": "general"},
+      "techno_olymp_prize": {"points": 10, "page": 27, "section": "7.26.7.5", "group": "general"}
+    }
+  },
+  {
+    "university": "РАНХиГС",
+    "aliases": ["Российская академия народного хозяйства и государственной службы при Президенте РФ", "Президентская академия"],
+    "year": 2026,
+    "funding": ["budget", "paid"],
+    "document": "РАНХиГС — Правила приёма 2026.pdf",
+    "source": "https://www.ranepa.ru/upload/doc/prikazy-ranhigs/2026/Pravila_priema_bac_spec_2026.pdf",
+    "cap": 10,
+    "cap_page": 20,
+    "cap_section": "48",
+    "achievements": {
+      "volunteering_100": {"points": 3, "page": 15, "section": "47 (подп. 1)"},
+      "gto": {"points": 3, "page": 16, "section": "47 (подп. 3)"},
+      "abilimpics": {"points": 3, "page": 16, "section": "47 (подп. 4)"},
+      "honors_document": {"points": 5, "page": 16, "section": "47 (подп. 6)", "group": "honors"},
+      "honors_medal": {"points": 5, "page": 16, "section": "47 (подп. 6)", "group": "honors"},
+      "academy_philology_final_35": {"points": 5, "page": 16, "section": "47 (подп. 8)", "group": "academy_olympiads"},
+      "academy_philology_final_prize": {"points": 7, "page": 17, "section": "47 (подп. 11)", "group": "academy_olympiads"}
+    }
+  }
+]

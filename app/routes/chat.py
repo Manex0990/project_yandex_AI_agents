@@ -8,6 +8,13 @@ from app.services import chats as chat_store
 
 chat_bp = Blueprint("chat", __name__)
 
+# сообщения пользователю по причине остановки цикла (stop_reason оркестратора)
+_STOP_MESSAGES = {
+    "no_claims": "Подбор завершён, замечаний по условиям нет.",
+    "max_rounds": "Достигнут предел раундов подбора.",
+    "max_steps": "Достигнут предел шагов подбора.",
+}
+
 
 def _get_or_create_session(session_id):
     """Возвращает session_id — существующий или новый."""
@@ -68,11 +75,21 @@ def chat_send():
         from app.orchestrator import run_cycle
 
         result = run_cycle(message)
-        reply = (
-            result.get("stop_reason", "цикл завершён")
-            + f" ({result.get('rounds_used', 0)} раундов)"
-        )
+        stop = result.get("stop_reason", "")
+        if stop.startswith("invalid_"):
+            reply = (
+                "Не удалось обработать запрос. "
+                "Попробуйте переформулировать."
+            )
+        else:
+            reply = _STOP_MESSAGES.get(stop, "Подбор завершён.")
         sources: list[dict] = []
+    except RuntimeError as exc:
+        reply = (
+            f"Модель недоступна: {exc}. "
+            "Настройте YANDEX_API_KEY в .env для работы."
+        )
+        sources = []
     except Exception as exc:
         reply = f"Ошибка оркестратора: {exc}"
         sources = []

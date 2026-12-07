@@ -22,11 +22,13 @@ _SCORE_BASIS_LABELS = {
     "entrance_exam_sum": "сумма баллов",
 }
 
+
 def _sort_programs(programs: list[dict]) -> list[dict]:
     """Сортировка по возрастанию конкурса: reliable → medium → ambitious."""
     return sorted(
-        programs, key=lambda p: _CATEGORY_ORDER.get(p.get("category", ""), 99)
+        programs, key=lambda p: _CATEGORY_ORDER.get(p.get("category") or "", 99)
     )
+
 
 def _extract_latest_year(admissions: dict) -> tuple[str | None, dict | None]:
     """Возвращает (самый_свежий_год, словарь_данных_за_год)."""
@@ -41,6 +43,7 @@ def _extract_latest_year(admissions: dict) -> tuple[str | None, dict | None]:
     if not isinstance(year_data, dict):
         return latest_year, None
     return latest_year, year_data
+
 
 def _build_source_item(
     university: str, url: str, year: str | None, basis_label: str | None = None
@@ -69,6 +72,7 @@ def _build_source_item(
         "url": url,
     }
 
+
 def _read_json_list(path: Path) -> list[dict]:
     """Безопасно читает список словарей из JSON-файла."""
     if not path.exists():
@@ -86,6 +90,7 @@ def _read_json_list(path: Path) -> list[dict]:
         return []
     return [item for item in items if isinstance(item, dict)]
 
+
 def _index_passing_scores(scores: list[dict]) -> dict[tuple[str, str], list[dict]]:
     """Группирует записи passing_scores.json по (вуз, код_или_направление)."""
     index: dict[tuple[str, str], list[dict]] = {}
@@ -97,10 +102,11 @@ def _index_passing_scores(scores: list[dict]) -> dict[tuple[str, str], list[dict
         code = str(row.get("program_code") or "").strip()
         direction = str(row.get("direction") or "").strip().lower()
         if uni and code:
-            index.setdefault((uni, code), [])   .append(row)
+            index.setdefault((uni, code), []).append(row)
         if uni and direction:
             index.setdefault((uni, direction), []).append(row)
     return index
+
 
 def _normalize_program(
     raw: dict, scores_index: dict[tuple[str, str], list[dict]] | None = None
@@ -108,7 +114,7 @@ def _normalize_program(
     """Приведение записи каталога к контракту карточки без выдумывания данных."""
     category = raw.get("category")
     if category not in _CATEGORY_ORDER:
-        category = "ambitious"
+        category = None
 
     university = raw.get("university") or "Данных нет"
     title = (
@@ -134,16 +140,16 @@ def _normalize_program(
         conditions.append(f"Уровень: {raw['degree']}")
 
     if raw.get("passing_score") is not None:
-        comp_label = raw.get("competition") or "конкурс"
+        raw_comp = raw.get("competition") or "конкурс"
+        comp_label = _COMPETITION_LABELS.get(raw_comp, raw_comp)
         conditions.append(
-            f"Проходной балл 2026 ({comp_label}): {raw['passing_score']}"
+            f"Проходной балл (2026, {comp_label}): {raw['passing_score']}"
         )
 
     cost = raw.get("cost")
     seen_urls: set[str] = set()
     sources: list[dict] = []
 
-    # Подтягиваем актуальные проходные баллы 2026 из passing_scores.json
     matched_scores: list[dict] = []
     if scores_index:
         uni_key = university.strip().lower()
@@ -209,6 +215,14 @@ def _normalize_program(
 
     first_url = sources[0]["url"] if sources else None
 
+    cond_unverified = raw.get("conditions_unverified")
+    if cond_unverified is None:
+        cond_unverified = True
+
+    id_unverified = raw.get("id_coeff_unverified")
+    if id_unverified is None:
+        id_unverified = True
+
     return {
         "university": university,
         "name": title,
@@ -218,10 +232,11 @@ def _normalize_program(
         "conditions": conditions,
         "sources": sources,
         "url": raw.get("url") or first_url,
-        "conditions_unverified": bool(raw.get("conditions_unverified", False)),
-        "id_coeff_unverified": bool(raw.get("id_coeff_unverified", False)),
+        "conditions_unverified": bool(cond_unverified),
+        "id_coeff_unverified": bool(id_unverified),
         "warnings": warnings,
     }
+
 
 def _load_catalog_sample(limit: int = 12) -> list[dict]:
     """Загрузка статичной выборки из каталога programs.json и passing_scores.json."""
@@ -242,6 +257,7 @@ def _load_catalog_sample(limit: int = 12) -> list[dict]:
         return []
 
     return _sort_programs(normalized)[:limit]
+
 
 @programs_bp.route("/programs")
 def programs():

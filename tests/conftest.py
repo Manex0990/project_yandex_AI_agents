@@ -1,5 +1,6 @@
 """conftest.py — ранняя подмена openai/yandex/orchestrator для тестов."""
 
+import importlib.util
 import sys
 from types import ModuleType
 
@@ -7,10 +8,11 @@ import pytest
 
 
 def pytest_configure(config):
-    """Подменяем openai до сборки тестов (до импорта orchestrator)."""
-    mock_openai = ModuleType("openai")
-    mock_openai.OpenAI = type("OpenAI", (), {})
-    sys.modules["openai"] = mock_openai
+    """Подменяем openai до сборки тестов, только если пакет не установлен."""
+    if importlib.util.find_spec("openai") is None:
+        mock_openai = ModuleType("openai")
+        mock_openai.OpenAI = type("OpenAI", (), {})
+        sys.modules["openai"] = mock_openai
 
 
 @pytest.fixture(autouse=True)

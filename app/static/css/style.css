@@ -759,6 +759,11 @@ color: var(--cat-medium);
 background-color: var(--cat-ambitious-bg);
 color: var(--cat-ambitious);
 }
+.badge-empty {
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+}
 .program-metrics {
 display: grid;
 grid-template-columns: repeat(2, 1fr);

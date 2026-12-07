@@ -191,6 +191,55 @@ def test_programs_custom_warnings_and_distinct_sources(client, monkeypatch, tmp_
     assert "Мониторинг качества приёма ЕГЭ (2025, платное)" in html
 
 
+def test_normalize_program_category_none_when_missing():
+    """_normalize_program ставит None когда category нет в данных."""
+    from app.routes.programs import _normalize_program
+
+    raw = {
+        "university": "Тестовый вуз",
+        "program": "Программа",
+        "category": None,
+    }
+    normalized = _normalize_program(raw)
+    assert normalized["category"] is None
+
+
+def test_program_card_template_shows_no_data_for_unknown_category():
+    """Шаблон рендерит «Данных нет» когда category=None."""
+    from pathlib import Path
+
+    from flask import Flask, render_template_string
+
+    card_path = (
+        Path(__file__).resolve().parents[1]
+        / "app" / "templates" / "program_card.html"
+    )
+    template_text = card_path.read_text(encoding="utf-8")
+
+    program = {
+        "university": "Тестовый вуз",
+        "name": "Программа без категории",
+        "category": None,
+        "chance": None,
+        "cost": None,
+        "conditions": [],
+        "sources": [],
+        "url": "",
+        "conditions_unverified": False,
+        "id_coeff_unverified": False,
+    }
+
+    app = Flask(__name__)
+    with app.app_context():
+        html = render_template_string(
+            template_text, program=program, index=1
+        )
+    assert "Данных нет" in html
+    assert "Амбициозная" not in html
+    assert "Надёжная" not in html
+    assert "Средняя" not in html
+
+
 # ---------- ТЗ 3-1: сервис чатов и вызов оркестратора ----------
 
 
@@ -246,11 +295,11 @@ def test_chat_send_calls_orchestrator(client):
     data = response.get_json()
     assert "reply" in data
     assert "session_id" in data
-    assert "no_claims" in data["reply"]
+    assert "замечаний" in data["reply"]
 
 
 def test_chat_send_handles_orchestrator_error(client):
-    """POST /chat/send возвращает ошибку при сбое оркестратора."""
+    """POST /chat/send возвращает понятное сообщение при сбое оркестратора."""
     import sys
 
     def mock_run_cycle_fail(request_text):
@@ -267,7 +316,7 @@ def test_chat_send_handles_orchestrator_error(client):
     assert response.status_code == 200
     data = response.get_json()
     assert "reply" in data
-    assert "Ошибка" in data["reply"]
+    assert "Модель недоступна" in data["reply"] or "Ошибка" in data["reply"]
 
 
 def test_chat_sessions_endpoint(client, monkeypatch):

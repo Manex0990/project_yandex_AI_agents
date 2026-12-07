@@ -1,4 +1,4 @@
-<article class="bento-card program-card" data-category="{{ program.category or 'ambitious' }}">
+<article class="bento-card program-card" data-category="{{ program.category or 'none' }}">
     <div class="program-top">
         <div>
             <div class="program-meta-line">
@@ -13,8 +13,10 @@
             <span class="category-badge badge-reliable">Надёжная</span>
             {% elif program.category == 'medium' %}
             <span class="category-badge badge-medium">Средняя</span>
-            {% else %}
+            {% elif program.category == 'ambitious' %}
             <span class="category-badge badge-ambitious">Амбициозная</span>
+            {% else %}
+            <span class="category-badge badge-empty">Данных нет</span>
             {% endif %}
 
             {% if program.conditions_unverified %}
