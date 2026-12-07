@@ -1,5 +1,10 @@
 .env
-data/index/
+/data/index/*
+!/data/index/embeddings-release/
+/data/index/embeddings-release/*
+!/data/index/embeddings-release/batch-*.npy
+!/data/index/embeddings-release/batch-*.json
+!/data/index/embeddings-release/manifest.json
 data/logs/*
 !data/logs/.gitkeep
 data/memory/chats/*
@@ -8,6 +13,8 @@ data/memory/portfolio.json
 __pycache__/
 *.py[codz]
 *$py.class
+pycache/
+*.pyc
 .pytest_cache/
 .ruff_cache/
 venv/
