@@ -39,6 +39,28 @@ def test_coverage_report_covers_all_universities():
     assert f"без файлов: {len(aliases) - len(chunks)}; чанков вузов: {count}." in report
 
 
+def test_extracted_pilot_rows_have_sources():
+    aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
+    names = {entry["university"] for entry in aliases}
+    files = sorted((ROOT / "data/catalog/extracted").glob("*.json"))
+    assert {path.stem for path in files} == {"НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"}
+    for path in files:
+        rows = json.loads(path.read_bytes())
+        assert rows
+        for row in rows:
+            assert row["university"] in names
+            assert (ROOT / row["document"]).is_file()
+            assert row["page"] > 0
+            assert re.fullmatch(r"\d{2}\.\d{2}\.\d{2}", row["code"])
+            assert row["exams_raw"].strip()
+
+
+def test_table_extraction_report_lists_pilots():
+    report = (ROOT / "docs/table_extraction_report.md").read_text(encoding="utf-8")
+    assert all(name in report for name in ("НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"))
+    assert "## Пробелы корпуса" in report
+
+
 def test_program_catalog_matches_control_totals():
     programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
     datasets = (ROOT / "docs/DATASETS.md").read_text(encoding="utf-8")
@@ -241,3 +263,25 @@ def test_calc_score_refuses_unsupported_achievement_or_year():
     assert unsupported["unconfirmed_achievements"] == ["bvi"]
     assert unsupported["total_score"] is None
     assert calc_score("МГУ", SCORE_CASE_EGE, ["gto"], year=2027)["total_score"] is None
+
+
+def test_coord_rows_have_sources():
+    aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
+    names = {entry["university"] for entry in aliases}
+    files = sorted((ROOT / "data/catalog/extracted_coords").glob("*.json"))
+    assert {path.stem for path in files} == {"НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"}
+    for path in files:
+        rows = json.loads(path.read_bytes())
+        assert rows
+        for row in rows:
+            assert row["university"] in names
+            assert (ROOT / row["document"]).is_file()
+            assert row["page"] > 0
+            assert re.fullmatch(r"\d{2}\.\d{2}\.\d{2}", row["code"])
+            assert row["exams_raw"].strip()
+
+
+def test_coord_report_lists_pilots():
+    report = (ROOT / "docs/table_extraction_coords_report.md").read_text(encoding="utf-8")
+    assert all(name in report for name in ("НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"))
+    assert "Строкам нужна ручная проверка" in report
