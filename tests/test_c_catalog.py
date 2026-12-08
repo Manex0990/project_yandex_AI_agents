@@ -11,6 +11,34 @@ ROOT = Path(__file__).resolve().parents[1]
 SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "Информатика": 89}
 
 
+def test_university_aliases_cover_catalog():
+    programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
+    aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
+    names = [entry["university"] for entry in aliases]
+    chunks = [entry["chunk"] for entry in aliases if entry["chunk"] is not None]
+    files = {path.stem for path in (ROOT / "data/corpus/chunks").glob("*.json")}
+    assert len(names) == len(set(names)) == 60
+    assert set(names) == {program["university"] for program in programs}
+    assert len(chunks) == len(set(chunks))
+    assert set(chunks) == files - {"Минобрнауки"}
+    assert all(entry["short"] in entry["aliases"] for entry in aliases)
+
+
+def test_coverage_report_covers_all_universities():
+    programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
+    aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
+    report = (ROOT / "docs/coverage_report.md").read_text(encoding="utf-8")
+    chunks = [entry["chunk"] for entry in aliases if entry["chunk"] is not None]
+    count = sum(
+        len(json.loads((ROOT / "data/corpus/chunks" / f"{name}.json").read_bytes()))
+        for name in chunks
+    )
+    assert all(f"| {entry['short']} |" in report for entry in aliases)
+    assert f"Вузов: {len(aliases)}; записей каталога: {len(programs)};" in report
+    assert f"вузов с файлами чанков: {len(chunks)};" in report
+    assert f"без файлов: {len(aliases) - len(chunks)}; чанков вузов: {count}." in report
+
+
 def test_program_catalog_matches_control_totals():
     programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
     datasets = (ROOT / "docs/DATASETS.md").read_text(encoding="utf-8")
