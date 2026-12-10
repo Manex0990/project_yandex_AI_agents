@@ -230,6 +230,22 @@ def test_catalog_tools_over_stdio():
         ("СПбГУ", "paid", ["gto"], 280),
         ("СПбГУ", "budget", ["techno_olymp_prize"], 280),
         ("СПбГУ", "paid", ["gto", "techno_olymp_prize"], 280),
+        ("СПбГУ", "budget", ["military_service", "spbu_olympiad"], 280),
+        ("НИУ МЭИ", "budget", ["gto"], 274),
+        ("НИУ МЭИ", "budget", ["gto", "abilimpics"], 280),
+        ("НИУ ВШЭ", "paid", ["gto"], 272),
+        ("НИУ ВШЭ", "budget", ["honors_document", "abilimpics"], 280),
+        ("НИУ ВШЭ", "budget", ["vosh_final", "olympiad_special_rights"], 280),
+        ("РАНХиГС", "budget", ["sport_master_international"], 280),
+        ("РАНХиГС", "budget", ["sport_team_region", "sport_kms"], 275),
+        ("РАНХиГС", "budget", ["olympiad_final", "academy_philology_final_prize"], 277),
+        ("РУДН", "budget", ["military_service"], 275),
+        ("РУДН", "budget", ["rudn_olympiad_winner", "rudn_olympiad_prize"], 278),
+        ("РУДН", "budget", ["rudn_junior_math_winner", "rudn_junior_math_prize"], 278),
+        ("РУДН", "budget", ["honors_document", "gto"], 280),
+        ("РУДН", "budget", ["case_championship", "techno_leadership_accelerator"], 276),
+        ("РУДН", "budget", ["honors_document", "presidential_library_winner"], 280),
+        ("РУДН", "budget", ["unknown_achievement"], None),
         ("РАНХиГС", "paid", ["volunteering_100"], 273),
         (
             "РАНХиГС",
@@ -266,6 +282,19 @@ def test_calc_score_matches_manual_cases(university, funding, achievements, expe
             ".pdf"
         )
         assert citation["source"].endswith(f"#page={citation['page']}")
+
+
+def test_achievement_scores_data():
+    rules = json.loads((ROOT / "data/catalog/achievement_scores.json").read_bytes())
+    assert len(rules) == len({rule["university"] for rule in rules}) == 6
+    for rule in rules:
+        assert rule["year"] == 2026
+        assert {"budget", "paid"} <= set(rule["funding"])
+        assert rule["cap"] > 0 and rule["document"] and rule["source"]
+        assert all(
+            1 <= item["points"] <= 10 and item["page"] > 0
+            for item in rule["achievements"].values()
+        )
 
 
 def test_calc_score_refuses_unsupported_achievement_or_year():
