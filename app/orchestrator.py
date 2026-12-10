@@ -247,4 +247,3 @@ def run_cycle(request_text, portfolio_text=""):
         "stop_reason": stop_reason,
         "total_tokens": total_tokens,
     }
-

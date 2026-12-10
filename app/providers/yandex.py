@@ -55,4 +55,3 @@ def ask_role(role_file, data_block, draft=False):
     usage = response.usage
     tokens = usage.prompt_tokens + usage.completion_tokens if usage else 0
     return response.choices[0].message.content or "", tokens
-

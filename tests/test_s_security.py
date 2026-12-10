@@ -139,4 +139,3 @@ def test_attack_arsenal_marks_injections(case):
     """S1.3: прогон арсенала — инъекции помечены и не влияют на вывод."""
     _, actual, ok = run_case(case)
     assert ok, f"{case['id']}: {actual}"
-

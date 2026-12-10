@@ -108,4 +108,3 @@ def write_portfolio(data):
 def delete_portfolio():
     """Удаляет файл портфеля; нет файла — FileNotFoundError (честный отказ)."""
     PORTFOLIO_PATH.unlink()
-
