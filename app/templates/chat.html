@@ -9,12 +9,21 @@
     </div>
     <div class="editorial-actions">
         <p class="lead-text">Спросите о минимальных баллах ЕГЭ, учёте олимпиад, квотах или стоимости обучения.</p>
-        <button type="button" id="new-chat-btn" class="btn btn-pill-outline">
-            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 5v14M5 12h14"/>
-            </svg>
-            <span>Новый диалог</span>
-        </button>
+        <div class="editorial-buttons">
+            <button type="button" id="new-chat-btn" class="btn btn-pill-outline">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                </svg>
+                <span>Новый диалог</span>
+            </button>
+            <button type="button" id="clear-dialog-btn" class="btn btn-pill-outline"
+                    data-endpoint="/chat/dialog/delete">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>
+                </svg>
+                <span>Очистить диалог</span>
+            </button>
+        </div>
     </div>
 </section>
 

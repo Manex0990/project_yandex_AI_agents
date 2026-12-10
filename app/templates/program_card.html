@@ -5,10 +5,13 @@
                 <span class="card-index">0{{ index }}</span>
                 <span class="university-name">{{ program.university or 'Данных нет' }}</span>
             </div>
-            <h2>{{ program.name or 'Данных нет' }}</h2>
+            {% if program.name %}<h2>{{ program.name }}</h2>{% endif %}
         </div>
 
         <div class="program-badges">
+            {% if program.competition %}
+            <span class="category-badge badge-empty">{{ program.competition }}</span>
+            {% endif %}
             {% if program.category == 'reliable' %}
             <span class="category-badge badge-reliable">Надёжная</span>
             {% elif program.category == 'medium' %}

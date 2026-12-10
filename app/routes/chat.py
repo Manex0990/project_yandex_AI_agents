@@ -34,11 +34,19 @@ def _history(session_id):
         return []
 
 
-def _get_or_create_session(session_id):
-    """Возвращает session_id — существующий диалог или новый."""
+def _title_from(message, limit=48):
+    """Имя нового диалога из первого сообщения пользователя (для различимости)."""
+    title = " ".join(str(message).split())
+    if len(title) > limit:
+        title = title[: limit - 1].rstrip() + "…"
+    return title or "Новый диалог"
+
+
+def _get_or_create_session(session_id, title="Новый диалог"):
+    """Возвращает session_id — существующий диалог или новый с осмысленным именем."""
     if session_id and any(item["id"] == session_id for item in _sessions()):
         return session_id
-    return chat_store.create_dialog()
+    return chat_store.create_dialog(name=title)
 
 
 @chat_bp.route("/chat")
@@ -77,7 +85,7 @@ def chat_send():
     if not message:
         return jsonify({"error": "Сообщение не может быть пустым"}), 400
 
-    session_id = _get_or_create_session(data.get("session_id"))
+    session_id = _get_or_create_session(data.get("session_id"), _title_from(message))
 
     # Сохраняем сообщение пользователя
     chat_store.append_message(session_id, "user", message)
@@ -88,14 +96,13 @@ def chat_send():
 
         result = run_cycle(message)
         stop = result.get("stop_reason", "")
-        if stop.startswith("invalid_"):
-            reply = (
-                "Не удалось обработать запрос. "
-                "Попробуйте переформулировать."
-            )
-        else:
-            reply = _STOP_MESSAGES.get(stop, "Подбор завершён.")
-        sources: list[dict] = []
+        reply = result.get("reply") or ""
+        if not reply:
+            if stop.startswith("invalid_"):
+                reply = "Не удалось обработать запрос. Попробуйте переформулировать."
+            else:
+                reply = _STOP_MESSAGES.get(stop, "Подбор завершён.")
+        sources = result.get("sources") or []
     except RuntimeError as exc:
         reply = (
             f"Модель недоступна: {exc}. "
@@ -114,3 +121,21 @@ def chat_send():
         "sources": sources,
         "session_id": session_id,
     })
+
+
+@chat_bp.route("/chat/dialog/delete", methods=["POST"])
+def delete_dialog():
+    """Удаляет диалог только с флагом подтверждения (ТЗ 3-2, D-10)."""
+    data = request.get_json(silent=True) or {}
+    dialog_id = data.get("session_id")
+    if not dialog_id:
+        return jsonify({"error": "session_id_required"}), 400
+    if data.get("confirmed") is not True:
+        return jsonify({"error": "confirmation_required"}), 428
+    try:
+        chat_store.delete_dialog(
+            dialog_id, confirmed=True, actor=str(data.get("actor") or "web")
+        )
+    except FileNotFoundError:
+        return jsonify({"error": "dialog_not_found"}), 404
+    return jsonify({"status": "deleted"})

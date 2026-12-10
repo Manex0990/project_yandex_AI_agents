@@ -281,25 +281,67 @@ programs.py — D-18); бизнес-логика за эндпоинтами ж�
   ```json
   {
     "ege_scores": {subject: int, ...} | null,
+    "individual_achievements": list[str],
     "city": str | null,
-    "budget": bool | null,
-    "achievements": list[str]
+    "budget": bool | null
   }
   ```
+  Полный состав — схема portfolio v1/v2 (раздел 3); страница показывает
+  сохранённый профиль или пустой каркас. Поле `individual_achievements`
+  рендерится блоком «Индивидуальные достижения».
+
+### POST /portfolio
+
+Сохраняет портфель. Тело запроса (JSON):
+```json
+{"portfolio": {портфель по схеме}, "confirmed": true, "actor": str}
+```
+Без `confirmed: true` (строго булево `true`, флаг-строка отклоняется) →
+HTTP 428 `{"error": "confirmation_required"}`, файл не меняется (D-10).
+Успех → 200 `{"status": "saved"}`; невалидный портфель → 400 `{"error": ...}`.
+
+### POST /portfolio/delete
+
+Удаляет портфель. Тело запроса (JSON):
+```json
+{"confirmed": true, "actor": str}
+```
+Без `confirmed: true` → 428; портфеля нет → 404
+`{"error": "portfolio_not_found"}`; успех → 200 `{"status": "deleted"}`.
+
+### POST /chat/dialog/delete
+
+Очищает диалог. Тело запроса (JSON):
+```json
+{"session_id": str, "confirmed": true, "actor": str}
+```
+Нет `session_id` → 400 `{"error": "session_id_required"}`; без
+`confirmed: true` → 428 `{"error": "confirmation_required"}`; диалога нет →
+404 `{"error": "dialog_not_found"}`; успех → 200 `{"status": "deleted"}`.
 
 ### GET /programs
 
-Рендерит шаблон `programs.html`. Передаваемые переменные:
+Рендерит шаблон `programs.html`. Карточки собираются из живого ответа
+`orchestrator.admission_routes("full_match", profile)` (раздел 9):
 - `programs`: `list[{
     name: str,
     university: str,
-    category: "reliable" | "medium" | "ambitious",
+    competition: str | null,
+    category: "reliable" | "medium" | "ambitious" | null,
     chance: str | null,
     cost: int | null,
-    url: str
+    conditions: list[str],
+    sources: list[{university, document, page, url}],
+    conditions_unverified: bool,
+    id_coeff_unverified: bool
   }]`
+- `notice`: `list[str]` — пометки подбора (недоступные инструменты,
+  неопределённости)
 
-Порядок: `reliable` → `medium` → `ambitious`.
+Категория и шанс берутся из `ranking` (пока `rank_chances` не подключён —
+`None`, в карточке «Данных нет»); бейджи «условия не проверены» и
+«коэффициент ИД не подтверждён» рисуются только когда поле так помечено
+бэкендом. Порядок: `reliable` → `medium` → `ambitious` → без категории.
 
 ## 9. Структурированный ответ о вариантах поступления (для веба)
 

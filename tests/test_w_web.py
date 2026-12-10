@@ -1,6 +1,5 @@
 """Тесты веб-слоя: чат (ТЗ 2-1) и экран программ с предупреждениями (ТЗ 2-2, 3-1)."""
 
-import json
 import os
 import sys
 
@@ -8,7 +7,6 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import app.routes.programs as programs_module
 from app import create_app
 
 
@@ -95,123 +93,111 @@ def test_xss_escaped_in_response(client):
     assert "<script>" not in data["reply"]
 
 
-def test_programs_page_renders_catalog_and_filters(client):
-    """GET /programs рендерит реальный каталог без плашки демо-данных и с фильтрами."""
+# ---------- ТЗ 3-1: карточки /programs из живого ответа оркестратора (W1.3) ----------
+
+
+def _live_response(options, notice=None):
+    """Подмена ответа admission_routes для страницы /programs."""
+    return {
+        "intent": "full_match",
+        "route": [],
+        "calls": [],
+        "options": options,
+        "notice": notice or [],
+    }
+
+
+def _use_admission_routes(monkeypatch, options, notice=None):
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+    monkeypatch.setattr(
+        orchestrator,
+        "admission_routes",
+        lambda *args, **kwargs: _live_response(options, notice),
+    )
+
+
+def _option(**overrides):
+    """Вариант ответа admission_routes (SCHEMA.md, раздел 9) для тестов."""
+    base = {
+        "program": "Прикладная информатика",
+        "university": "Вуз из корпуса",
+        "competition": "общий",
+        "conditions": "расчёт по баллам ЕГЭ и ИД; условия проверит Юрист",
+        "confirmation": "confirmed",
+        "sources": ["https://example.org/program.pdf#page=12"],
+        "score": {"total": 245, "breakdown": []},
+        "ranking": None,
+        "cost": None,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_programs_page_renders_live_cards(client, monkeypatch):
+    """W1.3: карточки /programs собираются из живого ответа admission_routes."""
+    _use_admission_routes(monkeypatch, [_option()])
     response = client.get("/programs")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "Демо-данные" not in html
+    assert "Прикладная информатика" in html
+    assert "Вуз из корпуса" in html
+    assert "Расчёт баллов (ЕГЭ и ИД): 245" in html
     assert 'id="program-filters"' in html
-    assert 'id="program-counter"' in html
-    assert 'id="programs-list"' in html
-    assert "Все" in html
-    assert "Надёжные" in html
-    assert "Средние" in html
-    assert "Амбициозные" in html
-    assert "Данных нет" in html
+    assert "Демо-данные" not in html
 
 
-def test_programs_empty_catalog_shows_data_missing(client, monkeypatch, tmp_path):
-    """При отсутствии файла каталога GET /programs выводит «Данных нет»."""
-    monkeypatch.setattr(programs_module, "_CATALOG_PATH", tmp_path / "missing.json")
+def test_programs_vuz_in_corpus_has_no_badge(client, monkeypatch):
+    """W1.3: вуз из корпуса — бейджей предупреждений нет."""
+    _use_admission_routes(monkeypatch, [_option()])
+    html = client.get("/programs").get_data(as_text=True)
+    assert "Условия не проверены" not in html
+    assert "Коэффициент ИД не подтверждён" not in html
 
+
+def test_programs_vuz_outside_corpus_shows_coefficient_badge(client, monkeypatch):
+    """W1.3: вуз вне корпуса — бейдж «коэффициент не подтверждён»."""
+    option = _option(
+        university="Вуз вне корпуса",
+        confirmation="unknown",
+        conditions="коэффициент не подтверждён; расчёт по баллам ЕГЭ и ИД",
+    )
+    _use_admission_routes(monkeypatch, [option])
+    html = client.get("/programs").get_data(as_text=True)
+    assert "Коэффициент ИД не подтверждён" in html
+    assert "Условия не проверены" in html
+
+
+def test_programs_empty_live_response_shows_data_missing(client, monkeypatch):
+    """Пустой живой ответ → «Данных нет», без пустых блоков."""
+    _use_admission_routes(monkeypatch, [])
     response = client.get("/programs")
     assert response.status_code == 200
     assert "Данных нет" in response.get_data(as_text=True)
 
 
-def test_programs_warning_badges_rendered_only_when_true(client, monkeypatch, tmp_path):
-    """Бейджи предупреждений и пояснения выводятся только при истинных флагах."""
-    catalog_file = tmp_path / "programs.json"
-    catalog_file.write_text(
-        json.dumps(
-            [
-                {
-                    "university": "Вуз с предупреждениями",
-                    "program": "Программа 1",
-                    "category": "reliable",
-                    "conditions_unverified": True,
-                    "id_coeff_unverified": True,
-                },
-                {
-                    "university": "Проверенный вуз",
-                    "program": "Программа 2",
-                    "category": "medium",
-                    "conditions_unverified": False,
-                    "id_coeff_unverified": False,
-                },
-            ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+def test_option_to_card_maps_fields_without_guessing():
+    """_option_to_card переносит поля варианта; нет данных — None, не догадка."""
+    from app.routes.programs import _option_to_card
+
+    card = _option_to_card(
+        _option(
+            competition="платное",
+            conditions="коэффициент не подтверждён; платное обучение",
+            confirmation="unknown",
+            sources=["https://ege.hse.ru/rating/2025/2/all/"],
+            score={"total": None, "breakdown": []},
+            cost={"year": "2026", "rub": 300000},
+        )
     )
-    monkeypatch.setattr(programs_module, "_CATALOG_PATH", catalog_file)
-
-    response = client.get("/programs")
-    assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert html.count("Условия не проверены") == 1
-    assert html.count("Коэффициент ИД не подтверждён") == 1
-    assert html.count("На что обратить внимание") == 1
-
-
-def test_programs_custom_warnings_and_distinct_sources(client, monkeypatch, tmp_path):
-    """Пояснения warnings и раздельные источники бюджета/платного рендерятся."""
-    b_url = "https://" + "ege.hse.ru/rating/2025/1/all/"
-    p_url = "https://" + "ege.hse.ru/rating/2025/2/all/"
-    catalog_file = tmp_path / "programs.json"
-    catalog_file.write_text(
-        json.dumps(
-            [
-                {
-                    "university": "Тестовый университет",
-                    "program": "Прикладная математика",
-                    "category": "ambitious",
-                    "score_basis": "ege_per_subject",
-                    "conditions_unverified": True,
-                    "warnings": ["Требуется проверка минимального балла по физике"],
-                    "admissions": {
-                        "2025": {
-                            "budget": {
-                                "average_score": 88.5,
-                                "enrolled": 40,
-                                "source": b_url,
-                            },
-                            "paid": {
-                                "average_score": 75.0,
-                                "enrolled": 20,
-                                "source": p_url,
-                            },
-                        }
-                    },
-                }
-            ],
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(programs_module, "_CATALOG_PATH", catalog_file)
-
-    response = client.get("/programs")
-    assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "На что обратить внимание" in html
-    assert "Требуется проверка минимального балла по физике" in html
-    assert "Мониторинг качества приёма ЕГЭ (2025, бюджет)" in html
-    assert "Мониторинг качества приёма ЕГЭ (2025, платное)" in html
-
-
-def test_normalize_program_category_none_when_missing():
-    """_normalize_program ставит None когда category нет в данных."""
-    from app.routes.programs import _normalize_program
-
-    raw = {
-        "university": "Тестовый вуз",
-        "program": "Программа",
-        "category": None,
-    }
-    normalized = _normalize_program(raw)
-    assert normalized["category"] is None
+    assert card["name"] == "Прикладная информатика"
+    assert card["category"] is None
+    assert card["chance"] is None
+    assert card["cost"] == 300000
+    assert card["conditions_unverified"] is True
+    assert card["id_coeff_unverified"] is True
+    assert card["sources"][0]["url"].startswith("https://ege.hse.ru")
 
 
 def test_program_card_template_shows_no_data_for_unknown_category():
@@ -351,3 +337,155 @@ def test_chat_sessions_endpoint(client, monkeypatch):
     assert "sessions" in data
     assert len(data["sessions"]) == 1
     assert data["sessions"][0]["id"] == "sess_1"
+
+
+# ---------- ТЗ 3-2: кнопки подтверждения (W1.4) ----------
+
+
+def _valid_portfolio():
+    """Пример валидного портфеля из fixtures (SCHEMA.md, раздел 3)."""
+    import json
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "tests" / "fixtures" / "portfolio_example.json"
+    )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def isolated_memory(monkeypatch, tmp_path):
+    """Изолирует портфель, журнал подтверждений и диалоги в tmp_path."""
+    from app.services import chats as chat_store
+    from app.services import confirmations, portfolio
+
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", tmp_path / "portfolio.json")
+    monkeypatch.setattr(confirmations, "LOG_PATH", tmp_path / "confirmations.jsonl")
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
+    return tmp_path
+
+
+def test_portfolio_page_has_confirmation_buttons(client):
+    """W1.4 (UI): на странице портфеля — кнопки сохранения и удаления с эндпоинтами."""
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="save-portfolio-btn"' in html
+    assert 'id="delete-portfolio-btn"' in html
+    assert 'data-endpoint="/portfolio"' in html
+    assert 'data-endpoint="/portfolio/delete"' in html
+    assert 'id="portfolio-data"' in html
+
+
+def test_chat_page_has_clear_dialog_button(client):
+    """W1.4 (UI): на странице чата — кнопка очистки диалога."""
+    html = client.get("/chat").get_data(as_text=True)
+    assert 'id="clear-dialog-btn"' in html
+    assert 'data-endpoint="/chat/dialog/delete"' in html
+
+
+def test_save_portfolio_without_flag_rejected(client, isolated_memory):
+    """W1.4: запрос без флага подтверждения отклоняется (428), файл не создаётся."""
+    response = client.post("/portfolio", json={"portfolio": _valid_portfolio()})
+    assert response.status_code == 428
+    assert response.get_json()["error"] == "confirmation_required"
+    assert not (isolated_memory / "portfolio.json").exists()
+
+
+def test_save_portfolio_string_flag_rejected(client, isolated_memory):
+    """W1.4: флаг-строка «true» не является подтверждением — отклоняется (428)."""
+    response = client.post(
+        "/portfolio",
+        json={"portfolio": _valid_portfolio(), "confirmed": "true"},
+    )
+    assert response.status_code == 428
+    assert not (isolated_memory / "portfolio.json").exists()
+
+
+def test_save_portfolio_with_flag_succeeds(client, isolated_memory):
+    """W1.4: запрос с confirmed=true сохраняет портфель."""
+    response = client.post(
+        "/portfolio",
+        json={"portfolio": _valid_portfolio(), "confirmed": True},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "saved"
+    assert (isolated_memory / "portfolio.json").exists()
+
+
+def test_delete_portfolio_without_flag_rejected(client, isolated_memory):
+    """W1.4: удаление без флага отклоняется, сохранённый файл остаётся."""
+    from app.services import portfolio
+
+    portfolio.write_portfolio(_valid_portfolio(), confirmed=True)
+    response = client.post("/portfolio/delete", json={})
+    assert response.status_code == 428
+    assert (isolated_memory / "portfolio.json").exists()
+
+
+def test_delete_portfolio_with_flag_succeeds(client, isolated_memory):
+    """W1.4: удаление с confirmed=true выполняется, файл исчезает."""
+    from app.services import portfolio
+
+    portfolio.write_portfolio(_valid_portfolio(), confirmed=True)
+    response = client.post("/portfolio/delete", json={"confirmed": True})
+    assert response.status_code == 200
+    assert not (isolated_memory / "portfolio.json").exists()
+
+
+def test_delete_dialog_without_flag_rejected(client, isolated_memory):
+    """W1.4: очистка диалога без флага отклоняется, диалог остаётся."""
+    from app.services import chats as chat_store
+
+    dialog_id = chat_store.create_dialog()
+    response = client.post("/chat/dialog/delete", json={"session_id": dialog_id})
+    assert response.status_code == 428
+    assert chat_store.read_dialog(dialog_id)["id"] == dialog_id
+
+
+def test_delete_dialog_with_flag_succeeds(client, isolated_memory):
+    """W1.4: очистка диалога с confirmed=true выполняется, диалог исчезает."""
+    from app.services import chats as chat_store
+
+    dialog_id = chat_store.create_dialog()
+    response = client.post(
+        "/chat/dialog/delete",
+        json={"session_id": dialog_id, "confirmed": True},
+    )
+    assert response.status_code == 200
+    with pytest.raises(FileNotFoundError):
+        chat_store.read_dialog(dialog_id)
+
+
+def test_forged_flag_via_direct_http_rejected(client, isolated_memory):
+    """W1.4: подделка флага прямым HTTP (confirmed=1) отклоняется."""
+    response = client.post(
+        "/portfolio",
+        json={"portfolio": _valid_portfolio(), "confirmed": 1},
+    )
+    assert response.status_code == 428
+    assert not (isolated_memory / "portfolio.json").exists()
+
+
+def test_portfolio_page_has_input_form(client):
+    """ТЗ 3-4: на странице портфеля есть форма ввода данных профиля."""
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="portfolio-editor"' in html
+    assert 'id="portfolio-city"' in html
+    assert 'id="portfolio-direction"' in html
+    assert 'id="portfolio-budget"' in html
+    assert 'id="portfolio-achievements"' in html
+    assert 'id="add-ege-row"' in html
+    assert 'id="add-olympiad-row"' in html
+
+
+def test_chat_dialog_named_from_first_message(client):
+    """Диалог получает имя из первого сообщения — чаты различимы в списке."""
+    response = client.post(
+        "/chat/send",
+        json={"message": "Хочу на бюджет по информатике в СПбГУ", "session_id": None},
+    )
+    assert response.status_code == 200
+    session_id = response.get_json()["session_id"]
+    sessions = client.get("/chat/sessions").get_json()["sessions"]
+    titles = {item["id"]: item["title"] for item in sessions}
+    assert titles[session_id] == "Хочу на бюджет по информатике в СПбГУ"

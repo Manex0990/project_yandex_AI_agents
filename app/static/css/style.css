@@ -241,6 +241,88 @@ h1 .title-accent {
     gap: 14px;
 }
 
+.editorial-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.status-error {
+    color: var(--danger, #c0392b);
+}
+
+/* Формы профиля абитуриента */
+.form-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.form-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.form-row input {
+    flex: 1;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-subtle);
+    color: var(--text-main);
+    font: inherit;
+}
+
+.form-row input.ege-score {
+    flex: 0 0 110px;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea {
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-subtle);
+    color: var(--text-main);
+    font: inherit;
+}
+
+.form-field textarea {
+    resize: vertical;
+    min-height: 64px;
+}
+
+.remove-row {
+    flex: 0 0 auto;
+}
+
+.notice-card {
+    margin-bottom: 16px;
+}
+
+.notice-summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
 .lead-text {
     color: var(--text-muted);
     font-size: 0.95rem;

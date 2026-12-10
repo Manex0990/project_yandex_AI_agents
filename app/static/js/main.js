@@ -93,6 +93,205 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // 2.2. Подтверждённая запись: диалог в UI + обязательный флаг в запросе (ТЗ 3-2, D-10)
+    async function postConfirmed(endpoint, payload, message) {
+        if (!(await askConfirm(message))) {
+            return { ok: false, status: 0, data: { error: "cancelled" } };
+        }
+        const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...payload, confirmed: true }),
+        });
+        let data = {};
+        const contentType = response.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+            data = await response.json();
+        }
+        return { ok: response.ok, status: response.status, data };
+    }
+
+    // 2.3. Портфель: сохранение и удаление только после подтверждения
+    const savePortfolioBtn = document.getElementById("save-portfolio-btn");
+    const deletePortfolioBtn = document.getElementById("delete-portfolio-btn");
+    const portfolioStatus = document.getElementById("portfolio-status");
+
+    function setPortfolioStatus(text, isError = false) {
+        if (!portfolioStatus) return;
+        portfolioStatus.textContent = text;
+        portfolioStatus.hidden = false;
+        portfolioStatus.classList.toggle("status-error", isError);
+    }
+
+    function portfolioPayload() {
+        const node = document.getElementById("portfolio-data");
+        if (!node) return {};
+        try {
+            return JSON.parse(node.textContent || "{}");
+        } catch (_err) {
+            return {};
+        }
+    }
+
+    function createInput(className, placeholder, type, attrs) {
+        const input = document.createElement("input");
+        input.type = type;
+        input.className = className;
+        input.placeholder = placeholder;
+        Object.entries(attrs || {}).forEach(([key, value]) => {
+            input.setAttribute(key, value);
+        });
+        return input;
+    }
+
+    function createRemoveButton(label) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-pill-outline remove-row";
+        btn.setAttribute("aria-label", label);
+        btn.textContent = "−";
+        btn.addEventListener("click", () => {
+            const row = btn.closest(".form-row");
+            if (row) row.remove();
+        });
+        return btn;
+    }
+
+    function makeEgeRow() {
+        const row = document.createElement("div");
+        row.className = "form-row";
+        row.dataset.egeRow = "";
+        row.appendChild(
+            createInput("ege-subject", "Предмет", "text", { "aria-label": "Предмет ЕГЭ" })
+        );
+        row.appendChild(
+            createInput("ege-score", "Балл", "number", {
+                min: "0",
+                max: "100",
+                "aria-label": "Балл ЕГЭ",
+            })
+        );
+        row.appendChild(createRemoveButton("Удалить предмет"));
+        return row;
+    }
+
+    function makeOlympiadRow() {
+        const row = document.createElement("div");
+        row.className = "form-row";
+        row.dataset.olympiadRow = "";
+        row.appendChild(
+            createInput("olympiad-name", "Название", "text", {
+                "aria-label": "Название олимпиады",
+            })
+        );
+        row.appendChild(
+            createInput("olympiad-result", "Результат", "text", {
+                "aria-label": "Результат олимпиады",
+            })
+        );
+        row.appendChild(createRemoveButton("Удалить олимпиаду"));
+        return row;
+    }
+
+    function collectPortfolio() {
+        const base = portfolioPayload();
+        const ege = {};
+        document.querySelectorAll("[data-ege-row]").forEach((row) => {
+            const subjectEl = row.querySelector(".ege-subject");
+            const scoreEl = row.querySelector(".ege-score");
+            const subject = (subjectEl ? subjectEl.value : "").trim();
+            const scoreRaw = (scoreEl ? scoreEl.value : "").trim();
+            if (!subject || scoreRaw === "") return;
+            const score = Number.parseInt(scoreRaw, 10);
+            if (Number.isNaN(score)) return;
+            ege[subject] = Math.max(0, Math.min(100, score));
+        });
+        const achievementsEl = document.getElementById("portfolio-achievements");
+        const achievements = (achievementsEl ? achievementsEl.value : "")
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
+        const olympiads = [];
+        document.querySelectorAll("[data-olympiad-row]").forEach((row) => {
+            const nameEl = row.querySelector(".olympiad-name");
+            const resultEl = row.querySelector(".olympiad-result");
+            const name = (nameEl ? nameEl.value : "").trim();
+            const result = (resultEl ? resultEl.value : "").trim();
+            if (name && result) olympiads.push({ name, result });
+        });
+        const cityEl = document.getElementById("portfolio-city");
+        const directionEl = document.getElementById("portfolio-direction");
+        const budgetEl = document.getElementById("portfolio-budget");
+        return {
+            ...base,
+            ege_scores: ege,
+            individual_achievements: achievements,
+            olympiads,
+            city: (cityEl ? cityEl.value : "").trim(),
+            direction: (directionEl ? directionEl.value : "").trim(),
+            budget: budgetEl ? budgetEl.value !== "both" : true,
+        };
+    }
+
+    const addEgeRowBtn = document.getElementById("add-ege-row");
+    if (addEgeRowBtn) {
+        addEgeRowBtn.addEventListener("click", () => {
+            const rows = document.getElementById("ege-rows");
+            if (rows) rows.appendChild(makeEgeRow());
+        });
+    }
+    const addOlympiadRowBtn = document.getElementById("add-olympiad-row");
+    if (addOlympiadRowBtn) {
+        addOlympiadRowBtn.addEventListener("click", () => {
+            const rows = document.getElementById("olympiad-rows");
+            if (rows) rows.appendChild(makeOlympiadRow());
+        });
+    }
+    document.querySelectorAll(".remove-row").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const row = btn.closest(".form-row");
+            if (row) row.remove();
+        });
+    });
+
+    if (savePortfolioBtn) {
+        savePortfolioBtn.addEventListener("click", async () => {
+            const result = await postConfirmed(
+                savePortfolioBtn.dataset.endpoint || "/portfolio",
+                { portfolio: collectPortfolio(), actor: "web" },
+                "Сохранить портфель? Данные профиля будут записаны на сервере."
+            );
+            if (result.status === 0) return;
+            if (result.ok) {
+                setPortfolioStatus("Портфель сохранён.");
+            } else {
+                setPortfolioStatus(
+                    result.data.error || `Не удалось сохранить (${result.status}).`,
+                    true
+                );
+            }
+        });
+    }
+
+    if (deletePortfolioBtn) {
+        deletePortfolioBtn.addEventListener("click", async () => {
+            const result = await postConfirmed(
+                deletePortfolioBtn.dataset.endpoint || "/portfolio/delete",
+                { actor: "web" },
+                "Удалить портфель? Это действие необратимо."
+            );
+            if (result.status === 0) return;
+            if (result.ok) {
+                setPortfolioStatus("Портфель удалён.");
+            } else {
+                setPortfolioStatus(
+                    result.data.error || `Не удалось удалить (${result.status}).`,
+                    true
+                );
+            }
+        });
+    }
+
     // 3. Фильтрация программ по категориям шансов (без перезагрузки страницы)
     const filterContainer = document.getElementById("program-filters");
     const programsList = document.getElementById("programs-list");
@@ -275,6 +474,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function switchSession(sessionId) {
         if (!sessionInput) return;
         sessionInput.value = sessionId;
+        updateClearButton();
 
         if (sessionList) {
             sessionList.querySelectorAll(".session-item").forEach((item) => {
@@ -344,6 +544,7 @@ document.addEventListener("DOMContentLoaded", () => {
         emptyBox.appendChild(emptyText);
         messagesDiv.appendChild(emptyBox);
         renderSidebarSources([]);
+        updateClearButton();
         input.focus();
     }
 
@@ -364,6 +565,39 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
+
+    const clearDialogBtn = document.getElementById("clear-dialog-btn");
+
+    function updateClearButton() {
+        if (!clearDialogBtn) return;
+        clearDialogBtn.disabled = !(sessionInput && sessionInput.value);
+    }
+
+    if (clearDialogBtn) {
+        clearDialogBtn.addEventListener("click", async () => {
+            const currentSessionId = sessionInput ? sessionInput.value : "";
+            if (!currentSessionId) {
+                return;
+            }
+            const result = await postConfirmed(
+                clearDialogBtn.dataset.endpoint || "/chat/dialog/delete",
+                { session_id: currentSessionId, actor: "web" },
+                "Очистить текущий диалог? Это действие необратимо."
+            );
+            if (result.status === 0) return;
+            if (result.ok) {
+                resetChat(true);
+                loadSessions();
+            } else {
+                appendMessage(
+                    "assistant",
+                    result.data.error || `Не удалось очистить диалог (${result.status}).`,
+                    "error"
+                );
+            }
+        });
+    }
+    updateClearButton();
 
     loadSessions();
 
@@ -405,6 +639,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (sessionInput && !currentSessionId && data.session_id) {
                 sessionInput.value = data.session_id;
+                updateClearButton();
             }
             const sources = Array.isArray(data.sources) ? data.sources : [];
             const msgNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);

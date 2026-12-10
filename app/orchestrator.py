@@ -188,6 +188,44 @@ def _strip_fences(text):
     return stripped.strip()
 
 
+def _exchange_body(text):
+    """Тело ответа после заголовка секции «## СПИСОК»/«## ЗАМЕЧАНИЯ» (для чата)."""
+    if not text:
+        return ""
+    match = re.search(r"^##\s+(СПИСОК|ЗАМЕЧАНИЯ)\s*$", text, re.MULTILINE)
+    body = text[match.end():] if match else text
+    return body.strip()
+
+
+def _citations_to_sources(text):
+    """Цитаты «вуз → документ → страница» из текста → источники для веба."""
+    sources = []
+    seen = set()
+    for raw_line in (text or "").splitlines():
+        parts = [part.strip() for part in raw_line.strip().lstrip("-•* ").split("→")]
+        if len(parts) != 3 or not all(parts):
+            continue
+        university, document, page_part = parts
+        page_match = re.search(r"\d+", page_part)
+        if not page_match:
+            continue
+        page = int(page_match.group(0))
+        key = (university, document, page)
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append(
+            {
+                "university": university,
+                "document": document,
+                "page": page,
+                "snippet": "",
+                "url": "#",
+            }
+        )
+    return sources
+
+
 def _write_exchange(kind, round_no, body):
     """Собирает файл обмена, проверяет валидатором и пишет; возвращает (текст, ошибки).
 
@@ -222,7 +260,8 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
     Максимум MAX_ROUNDS раундов, лимит вызовов на агента — MAX_STEPS,
     таймауты — в провайдере и MCP-клиенте. Превышение лимита или невалидный
     ответ — контролируемое завершение с пометкой, а не падение прогона.
-    Возвращает: rounds_used, stop_reason, total_tokens.
+    Возвращает: rounds_used, stop_reason, total_tokens, reply, sources —
+    reply/sources собираются из последнего валидного ответа агентов для веба.
     """
     if portfolio is not None:
         portfolio_text = json.dumps(portfolio, ensure_ascii=False)
@@ -234,10 +273,14 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             "rounds_used": 0,
             "stop_reason": f"invalid_request: {'; '.join(errors)}",
             "total_tokens": 0,
+            "reply": "",
+            "sources": [],
         }
     tool_block = _tool_data_block(portfolio_text)
     stop_reason = "max_rounds"
     rounds_used = 0
+    last_programs = ""
+    last_remarks = ""
     for round_no in range(1, config.MAX_ROUNDS + 1):
         rounds_used = round_no
         remarks_text = ""
@@ -266,7 +309,10 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
                 "rounds_used": round_no,
                 "stop_reason": f"invalid_programs: {'; '.join(errors)}",
                 "total_tokens": total_tokens,
+                "reply": "",
+                "sources": [],
             }
+        last_programs = programs_text
 
         if steps["layer.md"] >= config.MAX_STEPS:
             stop_reason = "max_steps"
@@ -285,16 +331,25 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
                 "rounds_used": round_no,
                 "stop_reason": f"invalid_remarks: {'; '.join(errors)}",
                 "total_tokens": total_tokens,
+                "reply": "",
+                "sources": [],
             }
+        last_remarks = remarks_text
 
         if not CITATION_RE.search(remarks_text):
             stop_reason = "no_claims"
             break
 
+    reply = _exchange_body(last_programs) or _exchange_body(last_remarks)
+    sources = _citations_to_sources(last_programs) or _citations_to_sources(
+        last_remarks
+    )
     return {
         "rounds_used": rounds_used,
         "stop_reason": stop_reason,
         "total_tokens": total_tokens,
+        "reply": reply,
+        "sources": sources,
     }
 
 

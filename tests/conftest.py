@@ -29,6 +29,14 @@ def _mock_orchestrator():
         "total_tokens": 0,
     }
     mock_orchestrator.validate_exchange = lambda text: []
+    mock_orchestrator.validate_admission_options = lambda options: []
+    mock_orchestrator.admission_routes = lambda intent, profile, universities=None: {
+        "intent": intent,
+        "route": [],
+        "calls": [],
+        "options": [],
+        "notice": [],
+    }
     mock_orchestrator._find_programs = lambda **kwargs: "mock"
     mock_orchestrator._portfolio_filters = lambda text: {}
     mock_orchestrator._tool_data_block = lambda text: "mock"
@@ -48,3 +56,19 @@ def _mock_orchestrator():
     for mod in ("app.providers.yandex", "app.orchestrator"):
         if mod in sys.modules:
             del sys.modules[mod]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_runtime_data(monkeypatch, tmp_path):
+    """Изоляция runtime-данных: тесты не пишут в data/memory и data/logs.
+
+    Иначе веб-тесты (POST /chat/send) создают реальные диалоги и портфель
+    в рабочем дереве — «фантомные» чаты, которых пользователь не создавал.
+    """
+    from app.services import chats as chat_store
+    from app.services import confirmations, portfolio
+
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", tmp_path / "portfolio.json")
+    monkeypatch.setattr(confirmations, "LOG_PATH", tmp_path / "confirmations.jsonl")
+    yield
