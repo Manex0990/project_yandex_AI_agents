@@ -26,6 +26,24 @@ EXCHANGE_NAMES = {
     "remarks": "remarks.md",
 }
 
+ADMISSION_STATES = ("confirmed", "conditional", "not_applicable", "unknown")
+OPTION_FIELDS = (
+    "program",
+    "university",
+    "competition",
+    "campaign",
+    "conditions",
+    "confirmation",
+    "sources",
+)
+INTENT_ROUTES = {
+    "full_match": ("find_programs", "calc_score", "rank_chances"),
+    "bvi": ("find_programs", "bvi_check"),
+    "hundred_points": ("find_programs", "calc_score"),
+    "narrow_achievements": ("calc_score",),
+    "paid": ("find_programs", "cost"),
+}
+
 
 def validate_exchange(text):
     """Возвращает список нарушений формата обмена; пустой список — файл валиден."""
@@ -81,23 +99,56 @@ def validate_exchange(text):
     return errors
 
 
-def _find_programs(ege_subjects=None, city=None, funding=None, direction=None):
+def _find_programs(subjects=None, budget=None, city=None, direction=None):
     """Инструмент find_programs: подбор программ по фильтрам (ТЗ 2-3, B2.2).
 
-    Реализация — app/mcp_server.py Александра; пока её нет, возвращается
-    пометка «инструмент недоступен», и Подборщик отвечает честным отказом.
+    Реализация — app/mcp_server.py Александра; контракт его параметров:
+    ege_subjects (список предметов), city, funding («budget»/«paid»),
+    direction. Портфельный бюджет (true/false) отображается на funding.
     Таймаут MCP_TIMEOUT_SEC применит вызов через MCP-клиент (ТЗ 2-3).
     """
     try:
         from app.mcp_server import find_programs
     except ImportError:
         return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
-    return find_programs(
-        ege_subjects=ege_subjects,
-        city=city,
-        funding=funding,
-        direction=direction,
-    )
+    funding = None if budget is None else ("budget" if budget else "paid")
+    try:
+        return find_programs(
+            ege_subjects=subjects,
+            city=city,
+            funding=funding,
+            direction=direction,
+        )
+    except Exception as error:
+        return f"СБОЙ ИНСТРУМЕНТА find_programs: {error}"
+
+
+def _calc_score(university, ege_scores, achievements=None, year=2026, funding="budget"):
+    """Инструмент calc_score: сумма баллов с достижениями по корпусу (ТЗ 3-1, B2.3)."""
+    try:
+        from app.mcp_server import calc_score
+    except ImportError:
+        return {
+            "status": "unknown",
+            "message": "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён.",
+            "university": university,
+            "total_score": None,
+            "breakdown": [],
+            "unconfirmed_achievements": list(achievements or ()),
+        }
+    try:
+        return calc_score(
+            university, ege_scores, achievements, year=year, funding=funding
+        )
+    except Exception as error:
+        return {
+            "status": "unknown",
+            "message": f"сбой инструмента calc_score: {error}",
+            "university": university,
+            "total_score": None,
+            "breakdown": [],
+            "unconfirmed_achievements": list(achievements or ()),
+        }
 
 
 def _portfolio_filters(portfolio_text):
@@ -110,14 +161,10 @@ def _portfolio_filters(portfolio_text):
         return {}
     filters = {}
     if isinstance(portfolio.get("ege_scores"), dict):
-        filters["ege_subjects"] = list(portfolio["ege_scores"])
-    for key in ("city", "direction"):
+        filters["subjects"] = list(portfolio["ege_scores"])
+    for key in ("budget", "city", "direction"):
         if key in portfolio:
             filters[key] = portfolio[key]
-    if portfolio.get("budget") is True:
-        filters["funding"] = "budget"
-    elif portfolio.get("budget") is False:
-        filters["funding"] = "paid"
     return filters
 
 
@@ -169,7 +216,7 @@ def _ask(role_file, data_block):
     return text, tokens
 
 
-def run_cycle(request_text, portfolio_text=""):
+def run_cycle(request_text, portfolio_text="", portfolio=None):
     """Цикл «Подборщик → programs.md → Юрист → remarks.md → пересборка» (D-09).
 
     Максимум MAX_ROUNDS раундов, лимит вызовов на агента — MAX_STEPS,
@@ -177,6 +224,8 @@ def run_cycle(request_text, portfolio_text=""):
     ответ — контролируемое завершение с пометкой, а не падение прогона.
     Возвращает: rounds_used, stop_reason, total_tokens.
     """
+    if portfolio is not None:
+        portfolio_text = json.dumps(portfolio, ensure_ascii=False)
     total_tokens = 0
     steps = {"searcher.md": 0, "layer.md": 0}
     _, errors = _write_exchange("request", 1, f"## ЗАПРОС\n{request_text.strip()}")
@@ -247,3 +296,395 @@ def run_cycle(request_text, portfolio_text=""):
         "stop_reason": stop_reason,
         "total_tokens": total_tokens,
     }
+
+
+def validate_admission_options(options):
+    """Возвращает список нарушений формата вариантов (SCHEMA.md, раздел 9)."""
+    errors = []
+    if not isinstance(options, list):
+        return ["варианты должны быть списком"]
+    for number, option in enumerate(options, start=1):
+        label = f"вариант {number}"
+        if not isinstance(option, dict):
+            errors.append(f"{label}: должен быть JSON-объектом")
+            continue
+        for key in OPTION_FIELDS:
+            if key not in option:
+                errors.append(f"{label}: нет поля «{key}»")
+        state = option.get("confirmation")
+        if "confirmation" in option and state not in ADMISSION_STATES:
+            errors.append(f"{label}: неизвестное состояние «{state}»")
+        sources = option.get("sources")
+        if "sources" in option and (
+            not isinstance(sources, list)
+            or not all(isinstance(item, str) for item in sources)
+        ):
+            errors.append(f"{label}: sources — список строк")
+        score = option.get("score")
+        if "score" in option and score is not None and not isinstance(score, dict):
+            errors.append(f"{label}: score — объект или null")
+        cost = option.get("cost")
+        if "cost" in option and cost is not None and not isinstance(cost, dict):
+            errors.append(f"{label}: cost — объект или null")
+    return errors
+
+
+def _admission_option(
+    program,
+    competition,
+    profile,
+    state,
+    conditions,
+    sources,
+    score=None,
+    ranking=None,
+    cost=None,
+    university=None,
+):
+    """Собирает вариант поступления для веба (SCHEMA.md, раздел 9)."""
+    program = program or {}
+    return {
+        "program": program.get("program"),
+        "university": university or program.get("university"),
+        "competition": competition,
+        "campaign": profile.get("campaign", ""),
+        "conditions": conditions,
+        "confirmation": state,
+        "sources": [source for source in sources if source],
+        "score": score,
+        "ranking": ranking,
+        "cost": cost,
+    }
+
+
+def _latest_cost(program):
+    """Стоимость последнего платного приёма из каталога (D-22); нет данных — None."""
+    admissions = program.get("admissions") or {}
+    for year in sorted(admissions, reverse=True):
+        paid = admissions[year].get("paid")
+        if paid and paid.get("tuition_rub_per_year") is not None:
+            return {"year": year, "rub": paid["tuition_rub_per_year"]}
+    return None
+
+
+def admission_routes(intent, profile, universities=None):
+    """Маршрутизация инструментов по намерению (ТЗ 3-6, B3.7).
+
+    Составляет структурированный ответ для веба: варианты с программой,
+    конкурсом, кампанией, условиями, состоянием подтверждения, источниками
+    и применимыми расчётом/стоимостью. Маршруты не вызывают LLM — только
+    инструменты MCP. Неизвестное намерение — ValueError.
+    """
+    if intent not in INTENT_ROUTES:
+        raise ValueError(
+            f"неизвестное намерение «{intent}»; доступно: {sorted(INTENT_ROUTES)}"
+        )
+    calls = []
+    notices = []
+    ege_scores = dict(profile.get("ege_scores") or {})
+    achievements = list(profile.get("individual_achievements") or [])
+    grounds = [str(ground).lower() for ground in profile.get("declared_grounds") or ()]
+    olympiads = [
+        item for item in profile.get("olympiads") or () if isinstance(item, dict)
+    ]
+    options = []
+
+    def candidates(funding=None, with_subjects=True):
+        """find_programs по городам и направлениям; дубли — конфликт
+        источников (ТЗ 3-7)."""
+        calls.append("find_programs")
+        subjects = (list(ege_scores) or None) if with_subjects else None
+        cities = profile.get("cities") or [profile.get("city")]
+        directions = profile.get("directions") or [profile.get("direction")]
+        programs = []
+        budget_by_funding = {"budget": True, "paid": False}
+        for city in cities:
+            for direction in directions:
+                answer = _find_programs(
+                    subjects=subjects,
+                    budget=budget_by_funding.get(funding),
+                    city=city,
+                    direction=direction,
+                )
+                if isinstance(answer, dict):
+                    programs.extend(answer.get("programs", []))
+                else:
+                    notices.append(f"find_programs: {answer}")
+        kept = []
+        conflicts = set()
+        seen = {}
+        for program in programs:
+            key = (program.get("university"), program.get("program"))
+            source = program.get("source")
+            if key in seen:
+                if source and seen[key].get("source") != source:
+                    conflicts.add(key)
+                    merged = seen[key].get("sources") or [seen[key].get("source")]
+                    seen[key]["sources"] = list(merged) + [source]
+                    notices.append(
+                        f"конфликт источников для «{program.get('program')}» "
+                        f"({program.get('university')}) — обе ссылки сохранены"
+                    )
+                continue
+            seen[key] = program
+            kept.append(program)
+        for program in kept:
+            if not program.get("source") and not program.get("sources"):
+                notices.append(
+                    f"«{program.get('program')}» ({program.get('university')}): "
+                    "источник отсутствует — вариант пропущен (пробел покрытия)"
+                )
+        kept = [
+            program
+            for program in kept
+            if program.get("source") or program.get("sources")
+        ]
+        return kept, conflicts
+
+    if intent == "bvi":
+        kept, conflicts = candidates(with_subjects=False)
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            sources = program.get("sources") or [program.get("source")]
+            state = "unknown" if key in conflicts else "conditional"
+            conditions = (
+                "БВИ по диплому без вступительных испытаний; право требует "
+                "подтверждения документами"
+            )
+            if key in conflicts:
+                conditions = "конфликт источников — обе ссылки сохранены; " + conditions
+            grounds_note = "; ".join(
+                f"{item.get('name')} ({item.get('result')}), "
+                f"испытание: {item['exam_to_confirm']}"
+                for item in olympiads
+                if item.get("exam_to_confirm")
+            )
+            if grounds_note:
+                conditions += f". Основание: {grounds_note}"
+            options.append(
+                _admission_option(
+                    program,
+                    "БВИ",
+                    profile,
+                    state,
+                    conditions,
+                    sources,
+                )
+            )
+
+    if intent == "full_match":
+        notices.append(
+            "rank_chances ещё не реализован — ранжирование подключается позже"
+        )
+        preferences = [
+            item.lower() for item in profile.get("funding_preferences") or ()
+        ]
+        pay_online = "paid" in preferences
+        if not pay_online:
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences"
+            )
+        kept, conflicts = candidates(funding=None)
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            conflicted = key in conflicts
+            sources = program.get("sources") or [program.get("source")]
+            score = _calc_score(
+                program.get("university"), ege_scores, achievements, funding="budget"
+            )
+            calls.append("calc_score")
+            prefix = ""
+            state = "conditional"
+            if conflicted:
+                state = "unknown"
+                prefix = "конфликт источников — обе ссылки сохранены; "
+            elif score.get("status") == "coefficient_unconfirmed":
+                state = "unknown"
+                prefix = "коэффициент не подтверждён; "
+            elif score.get("status") == "ok":
+                state = "confirmed"
+            if score.get("status") != "ok":
+                notices.append(
+                    f"calc_score ({program.get('university')}): {score.get('message')}"
+                )
+            citations = [
+                item["citation"]["source"]
+                for item in score.get("breakdown") or []
+                if isinstance(item.get("citation"), dict)
+            ]
+            options.append(
+                _admission_option(
+                    program,
+                    "общий",
+                    profile,
+                    state,
+                    prefix + "расчёт по баллам ЕГЭ и ИД; условия проверит Юрист",
+                    sources + citations,
+                    score={
+                        "total": score.get("total_score"),
+                        "breakdown": score.get("breakdown"),
+                    },
+                )
+            )
+            quota_conditions = (
+                prefix + "особая квота: основание требует подтверждения документами"
+            )
+            target_conditions = (
+                prefix + "целевое обучение: основание требует подтверждения договором"
+            )
+            if pay_online:
+                options.append(
+                    _admission_option(
+                        program,
+                        "платное",
+                        profile,
+                        "unknown" if conflicted else "conditional",
+                        prefix + "платное обучение; стоимость из каталога",
+                        sources,
+                        cost=_latest_cost(program),
+                    )
+                )
+            for ground in grounds:
+                if "квота" in ground:
+                    options.append(
+                        _admission_option(
+                            program,
+                            "квота",
+                            profile,
+                            "unknown" if conflicted else "conditional",
+                            quota_conditions,
+                            sources,
+                        )
+                    )
+                if "цел" in ground:
+                    options.append(
+                        _admission_option(
+                            program,
+                            "целевой",
+                            profile,
+                            "unknown" if conflicted else "conditional",
+                            target_conditions,
+                            sources,
+                        )
+                    )
+
+    if intent == "hundred_points":
+        exams = sorted(
+            {
+                item["exam_to_confirm"]
+                for item in olympiads
+                if item.get("exam_to_confirm")
+            }
+        )
+        kept, conflicts = candidates(funding="budget")
+        if not exams:
+            for program in kept:
+                options.append(
+                    _admission_option(
+                        program,
+                        "общий (право на 100 баллов)",
+                        profile,
+                        "not_applicable",
+                        "нет олимпиады с испытанием — право на 100 баллов не применимо",
+                        [program.get("source")],
+                    )
+                )
+        for program in kept:
+            key = (program.get("university"), program.get("program"))
+            conflicted = key in conflicts
+            sources = program.get("sources") or [program.get("source")]
+            for exam in exams:
+                ege_with_100 = {**ege_scores, exam: 100}
+                score = _calc_score(
+                    program.get("university"),
+                    ege_with_100,
+                    achievements,
+                    funding="budget",
+                )
+                calls.append("calc_score")
+                state = "unknown" if conflicted else "conditional"
+                conditions = f"право на 100 баллов по испытанию «{exam}»"
+                if conflicted:
+                    conditions = (
+                        "конфликт источников — обе ссылки сохранены; " + conditions
+                    )
+                options.append(
+                    _admission_option(
+                        program,
+                        f"право на 100 баллов ({exam})",
+                        profile,
+                        state,
+                        conditions + "; требует подтверждения дипломом",
+                        sources,
+                        score={
+                            "total": score.get("total_score"),
+                            "breakdown": score.get("breakdown"),
+                        },
+                    )
+                )
+
+    if intent == "narrow_achievements":
+        for university in universities or ():
+            calls.append("calc_score")
+            score = _calc_score(university, ege_scores, achievements)
+            state = "confirmed" if score.get("status") == "ok" else "unknown"
+            if score.get("status") != "ok":
+                notices.append(f"calc_score ({university}): {score.get('message')}")
+            citations = [
+                item["citation"]["source"]
+                for item in score.get("breakdown") or []
+                if isinstance(item.get("citation"), dict)
+            ]
+            options.append(
+                _admission_option(
+                    None,
+                    "расчёт ИД",
+                    profile,
+                    state,
+                    "расчёт индивидуальных достижений по коэффициентам корпуса",
+                    citations,
+                    score={
+                        "total": score.get("total_score"),
+                        "breakdown": score.get("breakdown"),
+                    },
+                    university=university,
+                )
+            )
+        if not universities:
+            notices.append("укажите вузы для расчёта ИД (universities)")
+
+    if intent == "paid":
+        preferences = [
+            item.lower() for item in profile.get("funding_preferences") or ()
+        ]
+        if "paid" not in preferences:
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences"
+            )
+        kept, conflicts = candidates(funding="paid")
+        for program in kept:
+            calls.append("cost")
+            key = (program.get("university"), program.get("program"))
+            sources = program.get("sources") or [program.get("source")]
+            state = "unknown" if key in conflicts else "conditional"
+            options.append(
+                _admission_option(
+                    program,
+                    "платное",
+                    profile,
+                    state,
+                    "платное обучение; стоимость из каталога",
+                    sources,
+                    cost=_latest_cost(program),
+                )
+            )
+
+    notices.extend(validate_admission_options(options))
+    return {
+        "intent": intent,
+        "route": INTENT_ROUTES[intent],
+        "calls": calls,
+        "options": options,
+        "notice": notices,
+    }
+

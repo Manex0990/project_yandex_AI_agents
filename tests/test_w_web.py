@@ -253,31 +253,34 @@ def test_program_card_template_shows_no_data_for_unknown_category():
 # ---------- ТЗ 3-1: сервис чатов и вызов оркестратора ----------
 
 
-def test_chat_service_create_session():
-    """Сервис чатов создаёт сессию и возвращает session_id."""
+def test_chat_service_create_dialog(monkeypatch, tmp_path):
+    """Сервис диалогов создаёт диалог и возвращает его id (SCHEMA.md, р. 4)."""
     from app.services import chats as chat_store
 
-    sid = chat_store.create_session()
-    assert isinstance(sid, str)
-    assert len(sid) > 0
-    sessions = chat_store.list_sessions()
-    assert any(s["id"] == sid for s in sessions)
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
+    dialog_id = chat_store.create_dialog()
+    assert isinstance(dialog_id, str)
+    assert len(dialog_id) > 0
+    dialogs = chat_store.list_dialogs()
+    assert any(d["id"] == dialog_id for d in dialogs)
 
 
-def test_chat_service_add_and_get_messages():
-    """Сервис чатов сохраняет и возвращает историю сообщений."""
+def test_chat_service_add_and_get_messages(monkeypatch, tmp_path):
+    """Сервис диалогов сохраняет и возвращает историю сообщений."""
     from app.services import chats as chat_store
 
-    sid = chat_store.create_session()
-    chat_store.add_message(sid, "user", "Привет")
-    chat_store.add_message(sid, "assistant", "Здравствуйте", [{"url": "https://test"}])
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
+    citation = "СПбГУ → Правила приёма СПбГУ → с. 12"
+    dialog_id = chat_store.create_dialog()
+    chat_store.append_message(dialog_id, "user", "Привет")
+    chat_store.append_message(dialog_id, "assistant", "Здравствуйте", [citation])
 
-    history = chat_store.get_session_history(sid)
-    assert len(history) == 2
-    assert history[0]["role"] == "user"
-    assert history[0]["text"] == "Привет"
-    assert history[1]["role"] == "assistant"
-    assert history[1]["sources"] == [{"url": "https://test"}]
+    messages = chat_store.read_dialog(dialog_id)["messages"]
+    assert len(messages) == 2
+    assert messages[0]["role"] == "user"
+    assert messages[0]["text"] == "Привет"
+    assert messages[1]["role"] == "assistant"
+    assert messages[1]["sources"] == [citation]
 
 
 def test_chat_send_calls_orchestrator(client):
@@ -330,11 +333,16 @@ def test_chat_send_handles_orchestrator_error(client):
 
 
 def test_chat_sessions_endpoint(client, monkeypatch):
-    """GET /chat/sessions возвращает список сессий из сервиса чатов."""
+    """GET /chat/sessions возвращает список диалогов из сервиса чатов."""
     from app.services import chats as chat_store
 
-    monkeypatch.setattr(chat_store, "list_sessions", lambda: [
-        {"id": "sess_1", "title": "Тест", "updated": "2026-12-07T00:00:00+00:00"},
+    monkeypatch.setattr(chat_store, "list_dialogs", lambda: [
+        {
+            "id": "sess_1",
+            "name": "Тест",
+            "created_at": "2026-12-07T00:00:00+00:00",
+            "updated_at": "2026-12-07T00:00:00+00:00",
+        },
     ])
 
     response = client.get("/chat/sessions")

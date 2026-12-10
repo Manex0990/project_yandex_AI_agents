@@ -3,8 +3,11 @@
 import json
 from pathlib import Path
 
-_data_dir = Path(__file__).resolve().parents[2] / "data" / "memory"
-PORTFOLIO_PATH = _data_dir / "portfolio.json"
+from app.services import confirmations
+
+PORTFOLIO_PATH = (
+    Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
+)
 
 PORTFOLIO_FIELDS = (
     "ege_scores",
@@ -21,6 +24,21 @@ BENEFIT_TYPES = ("special_right", "target_training", "special_quota")
 
 SCORE_MIN, SCORE_MAX = 0, 100
 
+V2_FIELDS = (
+    "exams",
+    "education_type",
+    "declared_grounds",
+    "campaign",
+    "cities",
+    "directions",
+    "funding_preferences",
+)
+EXAM_KINDS = ("ege", "dvi")
+EXAM_FIELDS = {"kind", "subject", "year", "score"}
+FUNDING_OPTIONS = ("budget", "paid")
+OLYMPIAD_REQUIRED = {"name", "result"}
+OLYMPIAD_OPTIONAL = {"profile", "status", "year", "grade", "exam_to_confirm"}
+
 
 def validate_portfolio(data):
     """Возвращает список нарушений схемы портфеля; пустой список — данные валидны."""
@@ -28,9 +46,12 @@ def validate_portfolio(data):
     if not isinstance(data, dict):
         return ["портфель должен быть JSON-объектом"]
 
+    known = set(PORTFOLIO_FIELDS) | set(V2_FIELDS)
     for key in data:
-        if key not in PORTFOLIO_FIELDS:
-            errors.append(f"«{key}»: неизвестное поле — схема portfolio v1 заморожена")
+        if key not in known:
+            errors.append(
+                f"«{key}»: неизвестное поле — схема профиля заморожена (portfolio v2)"
+            )
     for key in PORTFOLIO_FIELDS:
         if key not in data:
             errors.append(f"нет обязательного поля «{key}»")
@@ -56,8 +77,27 @@ def validate_portfolio(data):
         errors.append("olympiads: ожидался список")
     else:
         for olympiad in olympiads:
-            if not isinstance(olympiad, dict) or set(olympiad) != {"name", "result"}:
-                errors.append("olympiads: запись — объект с полями name и result")
+            keys = set(olympiad) if isinstance(olympiad, dict) else set()
+            extra = keys - OLYMPIAD_REQUIRED - OLYMPIAD_OPTIONAL
+            if not OLYMPIAD_REQUIRED <= keys or extra:
+                errors.append(
+                    "олимпиада: обязательны name и result; дополнительно — "
+                    "profile, status, year, grade, exam_to_confirm"
+                )
+                continue
+            if not isinstance(olympiad["name"], str) or not isinstance(
+                olympiad["result"], str
+            ):
+                errors.append("олимпиада: name и result — строки")
+            for key in ("profile", "status", "exam_to_confirm"):
+                if key in olympiad and not isinstance(olympiad[key], str):
+                    errors.append(f"олимпиада[{key}]: ожидалась строка")
+            for key in ("year", "grade"):
+                if key in olympiad and (
+                    isinstance(olympiad[key], bool)
+                    or not isinstance(olympiad[key], int)
+                ):
+                    errors.append(f"олимпиада[{key}]: ожидалось целое число")
 
     benefits = data.get("benefits")
     if not isinstance(benefits, list):
@@ -70,6 +110,40 @@ def validate_portfolio(data):
                     f"«{benefit}»: неизвестный тип льготы — допустимо: {allowed}"
                 )
 
+    exams = data.get("exams")
+    if "exams" in data:
+        if not isinstance(exams, list):
+            errors.append("exams: ожидался список")
+        else:
+            for exam in exams:
+                if not isinstance(exam, dict) or set(exam) != EXAM_FIELDS:
+                    errors.append("exam: объект с полями kind, subject, year, score")
+                    continue
+                if exam["kind"] not in EXAM_KINDS:
+                    errors.append(
+                        f"exam[kind]: ожидалось ege или dvi, получено «{exam['kind']}»"
+                    )
+                if not isinstance(exam["subject"], str):
+                    errors.append("exam[subject]: ожидалась строка")
+                for key in ("year", "score"):
+                    if isinstance(exam[key], bool) or not isinstance(exam[key], int):
+                        errors.append(f"exam[{key}]: ожидалось целое число")
+    for key in ("education_type", "campaign"):
+        if key in data and not isinstance(data[key], str):
+            errors.append(f"{key}: ожидалась строка")
+    for key in ("declared_grounds", "cities", "directions"):
+        items = data.get(key)
+        if key in data and (
+            not isinstance(items, list)
+            or not all(isinstance(item, str) for item in items)
+        ):
+            errors.append(f"{key}: ожидался список строк")
+    preferences = data.get("funding_preferences")
+    if "funding_preferences" in data and (
+        not isinstance(preferences, list)
+        or not all(item in FUNDING_OPTIONS for item in preferences)
+    ):
+        errors.append("funding_preferences: ожидались значения budget или paid")
     if not isinstance(data.get("budget"), bool):
         errors.append("budget: ожидался true или false")
     for key in ("city", "direction"):
@@ -93,18 +167,48 @@ def read_portfolio():
     return data
 
 
-def write_portfolio(data):
-    """Валидирует портфель по схеме portfolio v1 и записывает на диск."""
+def write_portfolio(data, confirmed=False, actor="unknown"):
+    """Пишет портфель после подтверждения (D-10) и валидации portfolio v1.
+
+    Без confirmed=True — отказ ConfirmationRequired, файл не меняется;
+    подтверждённая запись логируется в data/logs/confirmations.jsonl.
+    """
+    confirmations.ensure_confirmed(confirmed, "write_portfolio")
     errors = validate_portfolio(data)
     if errors:
-        msg = "портфель не проходит схему portfolio v1: "
-        msg += "; ".join(errors)
-        raise ValueError(msg)
+        raise ValueError(
+            "портфель не проходит схему portfolio v1: " + "; ".join(errors)
+        )
     PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
+    confirmations.log_confirmation(actor, "write_portfolio")
 
 
-def delete_portfolio():
-    """Удаляет файл портфеля; нет файла — FileNotFoundError (честный отказ)."""
+def delete_portfolio(confirmed=False, actor="unknown"):
+    """Удаляет портфель после подтверждения (D-10); нет файла — FileNotFoundError.
+
+    Подтверждённое удаление логируется в data/logs/confirmations.jsonl.
+    """
+    confirmations.ensure_confirmed(confirmed, "delete_portfolio")
     PORTFOLIO_PATH.unlink()
+    confirmations.log_confirmation(actor, "delete_portfolio")
+
+
+def update_portfolio_fields(updates, confirmed=False, actor="unknown"):
+    """Частичное обновление профиля между сообщениями (portfolio v2, D-32).
+
+    Меняет только переданные поля, остальные сохраняет; требует
+    подтверждения (D-10) и логируется. Возвращает обновлённый профиль.
+    """
+    confirmations.ensure_confirmed(confirmed, "update_portfolio")
+    merged = {**(read_portfolio() or {}), **updates}
+    errors = validate_portfolio(merged)
+    if errors:
+        raise ValueError("обновлённый профиль не проходит схему: " + "; ".join(errors))
+    PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(merged, ensure_ascii=False, indent=2)
+    PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
+    confirmations.log_confirmation(actor, "update_portfolio")
+    return merged
+
