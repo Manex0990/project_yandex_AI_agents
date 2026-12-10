@@ -152,7 +152,19 @@ def test_catalog_tools_over_stdio():
             assert {tool.name for tool in tools.tools} == {
                 "find_programs",
                 "calc_score",
+                "check_eligibility",
             }
+
+            eligibility = await session.call_tool(
+                "check_eligibility",
+                {
+                    "university": "НИУ МЭИ",
+                    "program_code": "09.03.01",
+                    "scores": {"Русский язык": 80, "Математика": 75, "Физика": 60},
+                },
+            )
+            assert not eligibility.is_error
+            assert eligibility.structured_content["status"] == "допущен"
 
             arguments = {
                 "city": " Санкт-Петербург ",
@@ -285,3 +297,101 @@ def test_coord_report_lists_pilots():
     report = (ROOT / "docs/table_extraction_coords_report.md").read_text(encoding="utf-8")
     assert all(name in report for name in ("НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"))
     assert "Строкам нужна ручная проверка" in report
+
+
+def test_check_eligibility_alternative_set():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "СПбГУ", "05.03.02", {"География": 70, "Физика": 75, "Русский язык": 85}
+    )
+    assert result["status"] == "не подтверждено"
+    assert "Физика" in result["matched_set"]
+    assert all(check["status"] != "fail" for check in result["checks"])
+    assert "programs" not in result
+
+
+def test_check_eligibility_profile_required():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility("СПбГУ", "38.03.01", {})
+    assert result["status"] == "не подтверждено"
+    assert "Экономика" in result["programs"]
+    assert (
+        "Экономика (с углубленным изучением экономики Китая и китайского языка)"
+        in result["programs"]
+    )
+
+
+def test_check_eligibility_profile_mismatch():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "СПбГУ",
+        "38.03.01",
+        {"Математика": 80, "География": 70, "Русский язык": 85},
+        program="Экономика (с углубленным изучением экономики Китая и китайского языка)",
+    )
+    assert result["status"] == "не допущен"
+
+
+def test_check_eligibility_minimum_fail():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "НИУ МЭИ", "09.03.01", {"Русский язык": 39, "Математика": 80, "Физика": 70}
+    )
+    assert result["status"] == "не допущен"
+    assert any(
+        "Русский язык" in c["condition"]
+        and "40" in c["detail"]
+        and c["status"] == "fail"
+        for c in result["checks"]
+    )
+
+
+def test_check_eligibility_eligible():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "НИУ МЭИ", "09.03.01", {"Русский язык": 80, "Математика": 75, "Физика": 60}
+    )
+    assert result["status"] == "допущен"
+
+
+def test_check_eligibility_additional_exam():
+    from app.mcp_server import check_eligibility
+
+    for passed, expected in ((None, "не подтверждено"), (False, "не допущен")):
+        result = check_eligibility(
+            "СПбГУ",
+            "54.03.01",
+            {"Литература": 70, "Русский язык": 80},
+            program="Графический дизайн",
+            additional_exam_passed=passed,
+        )
+        assert result["status"] == expected
+
+
+def test_check_eligibility_same_sets_for_all_programs():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "СПбГУ",
+        "54.03.01",
+        {"Литература": 70, "Русский язык": 80},
+        additional_exam_passed=True,
+    )
+    assert result["same_sets_for_all_programs"] is True
+    assert set(result["matched_set"]) == {"Литература", "Русский язык"}
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] != "набор предметов зависит от программы"
+
+
+def test_check_eligibility_no_rules():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility("МГУ", "01.03.02", {})
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] == "правила не подтверждены"
+    assert result["sources"]
