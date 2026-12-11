@@ -13,6 +13,7 @@ ACHIEVEMENT_SCORES_PATH = CATALOG_PATH.with_name("achievement_scores.json")
 ENTRANCE_RULES_PATH = CATALOG_PATH.with_name("entrance_rules.json")
 OLYMPIAD_RIGHTS_PATH = CATALOG_PATH.with_name("olympiad_rights.json")
 QUOTA_RIGHTS_PATH = CATALOG_PATH.with_name("quota_rights.json")
+COST_RULES_PATH = CATALOG_PATH.with_name("cost_rules.json")
 OLYMPIAD_LIST_PATH = CATALOG_PATH.parents[1] / (
     "corpus/text/Минобрнауки — Приказ № 521 — Перечень олимпиад школьников 2026–27.txt"
 )
@@ -69,9 +70,14 @@ class ChancesResult(TypedDict):
 class CostResult(TypedDict):
     status: str
     reason: str
-    current_price: dict | None
-    historical_price: dict | None
+    base: dict | None
     discounts: list[dict]
+    applied: list[dict]
+    conditional: list[dict]
+    incompatible: list[dict]
+    total: int | None
+    caveats: list[str]
+    sources: list[dict]
 
 
 class ScoreResult(TypedDict):
@@ -813,6 +819,26 @@ def check_eligibility(
     return result
 
 
+def cost_base(entry, campaign):
+    prices = [
+        (int(year), data["paid"])
+        for year, data in entry["admissions"].items()
+        if int(year) <= campaign
+        and "paid" in data
+        and data["paid"]["tuition_rub_per_year"] is not None
+    ]
+    if not prices:
+        return None
+    year, admission = max(prices, key=lambda item: item[0])
+    return {
+        "year": year,
+        "amount_rub_per_year": admission["tuition_rub_per_year"],
+        "source": admission["source"],
+        "granularity": entry["granularity"],
+        "basis": "current" if year == campaign else "historical",
+    }
+
+
 @server.tool(
     structured_output=True,
     description="Показать найденную стоимость обучения и явно отделить историческую цену.",
@@ -820,16 +846,22 @@ def check_eligibility(
 @log_mcp_call
 def estimate_cost(
     university: str,
-    direction: str,
+    program_code: str,
     program: str | None = None,
     campaign: int = 2026,
+    benefits: list[dict] | None = None,
 ) -> CostResult:
     result: CostResult = {
         "status": "не подтверждено",
         "reason": "стоимость и скидки не подтверждены",
-        "current_price": None,
-        "historical_price": None,
+        "base": None,
         "discounts": [],
+        "applied": [],
+        "conditional": [],
+        "incompatible": [],
+        "total": None,
+        "caveats": ["скидки и гранты не подтверждены"],
+        "sources": [],
     }
     aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
     alias = next(
@@ -841,41 +873,98 @@ def estimate_cost(
         ),
         None,
     )
+    if not alias or alias["short"] not in {"СПбГУ", "НИУ МЭИ"}:
+        result["reason"] = "вуз не входит в пилот расчёта стоимости"
+        return result
     matching = [
         entry
         for entry in read_catalog()
         if alias
         and entry["university"] == alias["university"]
-        and entry["direction"] == direction
-        and entry["program"] == program
+        and entry.get("program_code") == program_code
+        and (program is None or entry["program"] == program)
     ]
     if len(matching) != 1:
         result["reason"] = "запись каталога не определена однозначно"
         return result
     entry = matching[0]
-    prices = [
-        (int(year), data["paid"])
-        for year, data in entry["admissions"].items()
-        if int(year) <= campaign
-        and "paid" in data
-        and data["paid"]["tuition_rub_per_year"] is not None
-    ]
-    if not prices:
-        return result
-    year, admission = max(prices, key=lambda item: item[0])
-    price = {
-        "year": year,
-        "amount_rub_per_year": admission["tuition_rub_per_year"],
-        "source": admission["source"],
-        "granularity": entry["granularity"],
-        "basis": "current" if year == campaign else "historical",
-    }
-    if year == campaign:
-        result["current_price"] = price
-        result["reason"] = "скидки и гранты не подтверждены"
-    else:
-        result["historical_price"] = price
-        result["reason"] = "текущая стоимость и скидки не подтверждены"
+    base = cost_base(entry, campaign)
+    rules = json.loads(COST_RULES_PATH.read_bytes())
+    eligible = []
+    requested_rules = []
+    for benefit in benefits or []:
+        rule = next(
+            (
+                item for item in rules
+                if item["code"] == benefit.get("code")
+                and item["university"] == entry["university"]
+                and item["campaign"] == campaign
+                and item["program_code"] == program_code
+                and item["program"] in (None, entry["program"])
+            ),
+            None,
+        )
+        if rule is None:
+            result["conditional"].append(
+                {"code": benefit.get("code"), "reason": "льгота не подтверждена"}
+            )
+        else:
+            requested_rules.append(rule)
+            result["sources"].append(rule["source"])
+            if benefit.get("conditions_confirmed") is True and all(
+                rule.get(field)
+                for field in ("conditions", "period", "continuation", "compatibility", "source")
+            ) and all(rule["source"].get(field) for field in ("document", "page", "quote")):
+                eligible.append(rule)
+            else:
+                result["conditional"].append(
+                    {**rule, "reason": "условия получения или продления не подтверждены"}
+                )
+    for index, rule in enumerate(requested_rules):
+        for other in requested_rules[index + 1 :]:
+            if (
+                other["code"] in rule.get("compatibility", {}).get("incompatible", [])
+                or rule["code"] in other.get("compatibility", {}).get("incompatible", [])
+            ):
+                for item in (rule, other):
+                    if item not in result["incompatible"]:
+                        result["incompatible"].append(item)
+    if result["incompatible"]:
+        result["reason"] = "льготы несовместимы"
+    if base:
+        result["base"] = base
+        result["sources"].append({"url": base["source"]})
+        if base["year"] == campaign and not result["incompatible"]:
+            result["total"] = base["amount_rub_per_year"]
+            result["reason"] = "скидки и гранты не подтверждены"
+            if len(eligible) == 1:
+                rule = eligible[0]
+                amount = rule["amount"]
+                if amount["unit"] == "rub":
+                    reduction = amount["value"]
+                elif (
+                    amount["unit"] == "percent"
+                    and result["total"] * amount["value"] % 100 == 0
+                ):
+                    reduction = result["total"] * amount["value"] // 100
+                else:
+                    reduction = None
+                if isinstance(reduction, int) and 0 <= reduction <= result["total"]:
+                    result["total"] -= reduction
+                    result["applied"].append({**rule, "amount_rub": reduction})
+                    result["reason"] = "стоимость рассчитана по подтверждённой льготе"
+                    if not result["conditional"]:
+                        result["status"] = "ok"
+                        result["caveats"] = []
+                else:
+                    result["total"] = None
+                    result["reason"] = "размер льготы или округление не подтверждены"
+            elif len(eligible) > 1:
+                result["total"] = None
+                result["reason"] = "порядок совместного расчёта льгот не подтверждён"
+        elif base["year"] != campaign and not result["incompatible"]:
+            result["reason"] = "текущая стоимость и скидки не подтверждены"
+            result["caveats"].append("цена относится к прошлой кампании")
     return result
 
 

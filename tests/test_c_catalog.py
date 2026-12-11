@@ -218,6 +218,16 @@ def test_catalog_tools_over_stdio():
             assert not route_score.is_error
             assert route_score.structured_content["route"] == "general"
 
+            cost = await session.call_tool(
+                "estimate_cost",
+                {"university": "СПбГУ", "program_code": "46.03.01", "program": "Археология"},
+            )
+            assert not cost.is_error
+            assert cost.structured_content["status"] == "не подтверждено"
+            assert {"base", "applied", "conditional", "incompatible", "total", "sources", "caveats"} <= set(
+                cost.structured_content
+            )
+
             eligibility = await session.call_tool(
                 "check_eligibility",
                 {
@@ -832,29 +842,29 @@ def test_rank_chances_rejects_mixed_scales(monkeypatch):
     assert result["status"] == "no_category" and "шкал" in result["reason"]
 
 
-def test_estimate_cost_marks_historical_price():
-    from app.mcp_server import estimate_cost, read_catalog
+def test_estimate_cost_missing_price_and_benefits():
+    from app.mcp_server import estimate_cost
 
-    program = next(
-        entry
-        for entry in read_catalog()
-        if any(
-            item.get("paid", {}).get("tuition_rub_per_year") is not None
-            for item in entry["admissions"].values()
-        )
-    )
     result = estimate_cost(
-        university=program["university"],
-        direction=program["direction"],
-        program=program["program"],
-        campaign=2030,
+        "СПбГУ", "46.03.01", "Археология", benefits=[{"code": "unknown"}]
     )
     assert result["status"] == "не подтверждено"
-    assert result["current_price"] is None
-    assert result["historical_price"]["year"] < 2030
-    assert result["historical_price"]["basis"] == "historical"
-    assert result["historical_price"]["source"]
+    assert result["base"] is None and result["total"] is None
     assert result["discounts"] == []
+    assert result["conditional"][0]["reason"] == "льгота не подтверждена"
+
+
+def test_cost_base_marks_real_historical_price():
+    from app.mcp_server import cost_base, read_catalog
+
+    entry = next(
+        item for item in read_catalog()
+        if item["university"] == "Санкт-Петербургский государственный университет"
+        and cost_base(item, 2026) is not None
+    )
+    base = cost_base(entry, 2026)
+    assert base["year"] < 2026 and base["basis"] == "historical"
+    assert base["source"] and base["amount_rub_per_year"] > 0
 
 
 def test_mcp_log_has_no_input(tmp_path, monkeypatch):
