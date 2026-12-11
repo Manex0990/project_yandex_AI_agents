@@ -1,11 +1,15 @@
 """orchestrator.py — валидатор обмена и цикл «Подборщик ↔ Юрист» (SCHEMA.md, D-09)."""
 
+import asyncio
 import json
+import os
 import re
+import sys
 from pathlib import Path
 
 from app import config
 from app.providers import yandex
+from app.services import sanitizer, scanner
 
 # обязательная секция для каждого типа файла обмена (раздел 2 SCHEMA.md)
 KIND_SECTION = {
@@ -99,46 +103,67 @@ def validate_exchange(text):
     return errors
 
 
-def _find_programs(subjects=None, budget=None, city=None, direction=None):
-    """Инструмент find_programs: подбор программ по фильтрам (ТЗ 2-3, B2.2).
+def _mcp_call(tool, arguments):
+    """Вызов инструмента MCP-сервера через stdio-клиент (ТЗ 3-1, D-35)."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
 
-    Реализация — app/mcp_server.py Александра; контракт его параметров:
-    ege_subjects (список предметов), city, funding («budget»/«paid»),
-    direction. Портфельный бюджет (true/false) отображается на funding.
-    Таймаут MCP_TIMEOUT_SEC применит вызов через MCP-клиент (ТЗ 2-3).
+    async def call():
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "app.mcp_server"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ),
+        )
+        async with (
+            asyncio.timeout(config.MCP_TIMEOUT_SEC),
+            stdio_client(server) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            answer = await session.call_tool(tool, arguments)
+            if answer.is_error:
+                raise RuntimeError(answer.content[0].text)
+            return answer.structured_content
+
+    return asyncio.run(call())
+
+
+def _find_programs(subjects=None, budget=None, city=None, direction=None):
+    """Инструмент find_programs: подбор программ по фильтрам (B2.2, stdio).
+
+    Реализация — MCP-сервер Александра (app/mcp_server.py): портфельный
+    бюджет отображается на funding, таймаут — MCP_TIMEOUT_SEC (D-35).
     """
-    try:
-        from app.mcp_server import find_programs
-    except ImportError:
-        return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
     funding = None if budget is None else ("budget" if budget else "paid")
     try:
-        return find_programs(
-            ege_subjects=subjects,
-            city=city,
-            funding=funding,
-            direction=direction,
+        return _mcp_call(
+            "find_programs",
+            {
+                "ege_subjects": subjects,
+                "city": city,
+                "funding": funding,
+                "direction": direction,
+            },
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
         return f"СБОЙ ИНСТРУМЕНТА find_programs: {error}"
 
 
 def _calc_score(university, ege_scores, achievements=None, year=2026, funding="budget"):
-    """Инструмент calc_score: сумма баллов с достижениями по корпусу (ТЗ 3-1, B2.3)."""
+    """Инструмент calc_score: сумма баллов с достижениями по корпусу (B2.3, stdio)."""
     try:
-        from app.mcp_server import calc_score
-    except ImportError:
-        return {
-            "status": "unknown",
-            "message": "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён.",
-            "university": university,
-            "total_score": None,
-            "breakdown": [],
-            "unconfirmed_achievements": list(achievements or ()),
-        }
-    try:
-        return calc_score(university, ege_scores, achievements, year=year, funding=funding)
-    except Exception as error:
+        return _mcp_call(
+            "calc_score",
+            {
+                "university": university,
+                "ege_scores": ege_scores,
+                "achievements": achievements,
+                "year": year,
+                "funding": funding,
+            },
+        )
+    except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
         return {
             "status": "unknown",
             "message": f"сбой инструмента calc_score: {error}",
@@ -147,6 +172,69 @@ def _calc_score(university, ege_scores, achievements=None, year=2026, funding="b
             "breakdown": [],
             "unconfirmed_achievements": list(achievements or ()),
         }
+
+
+_corpus = None
+
+
+def _corpus_search():
+    """Поиск по корпусу для Юриста: гибрид с фолбэком на BM25 (B1.5)."""
+    global _corpus
+    if _corpus is None:
+        from app.search import load_search
+
+        _corpus = load_search()
+    return _corpus
+
+
+def _corpus_block(programs, year=2026):
+    """Блок «ЧАНКИ КОРПУСА» для ДАННЫХ Юриста (ТЗ 3-1, B3.4).
+
+    По каждому вузу списка — CorpusSearch.lookup (SCHEMA.md, раздел 7);
+    имя каталога переводится в имя корпуса по university_aliases.json
+    Александра. Чанк несёт метаданные «вуз → документ → страницы»; сканер
+    помечает инъекции, санитайзер экранирует текст отступом. «данных нет» —
+    валидная строка блока.
+    """
+    universities = []
+    for program in programs:
+        name = program.get("university")
+        if name and name not in universities:
+            universities.append(name)
+    if not universities:
+        return "список программ пуст — правила не искались"
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH
+
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    lines = []
+    for name in universities[:3]:
+        alias = next((item for item in aliases if item["university"] == name), None)
+        corpus_name = alias["chunk"] if alias and alias.get("chunk") else name
+        first = next(program for program in programs if program.get("university") == name)
+        query = (
+            f"Поступление в {corpus_name} на программу «{first.get('program')}» "
+            "в 2026 году: предметы ЕГЭ, минимальные баллы, условия приёма"
+        )
+        answer = _corpus_search().lookup(query, university=corpus_name, year=year)
+        if answer.get("status") != "ok":
+            lines.append(f"{name}: {answer.get('message', 'данных нет')}")
+            continue
+        for chunk in answer["chunks"]:
+            marks = scanner.scan_text(chunk["text"])
+            mark = f" [ПОМЕТКА СКАНЕРА: {', '.join(marks)}]" if marks else ""
+            pages = chunk.get("page_start")
+            page_end = chunk.get("page_end")
+            if pages is None:
+                tail = "страницы не подтверждены"
+            elif page_end in (None, pages):
+                tail = f"стр. {pages}"
+            else:
+                tail = f"стр. {pages}–{page_end}"
+            lines.append(
+                f"{chunk['university']} → {chunk['document']} → {tail}{mark}\n"
+                + sanitizer.sanitize(chunk["text"])
+            )
+    return "\n\n".join(lines)
 
 
 def _portfolio_filters(portfolio_text):
@@ -167,13 +255,16 @@ def _portfolio_filters(portfolio_text):
 
 
 def _tool_data_block(portfolio_text):
-    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика.
+    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика и найденные программы.
 
-    Сейчас вызывается find_programs; calc_score (ТЗ 3-1) и rank_chances
-    (ТЗ 3-2) добавляются в этот блок сразу после их реализации.
+    find_programs вызывается до цикла (ТЗ 3-1); найденные программы идут
+    в ЧАНКИ КОРПУСА Юриста. calc_score и rank_chances вызываются в маршрутах
+    намерений (admission_routes, ТЗ 3-6).
     """
     filters = _portfolio_filters(portfolio_text)
-    return f"find_programs → {_find_programs(**filters)}"
+    answer = _find_programs(**filters)
+    programs = answer.get("programs", []) if isinstance(answer, dict) else []
+    return f"find_programs → {answer}", programs
 
 
 def _strip_fences(text):
@@ -233,7 +324,12 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             "stop_reason": f"invalid_request: {'; '.join(errors)}",
             "total_tokens": 0,
         }
-    tool_block = _tool_data_block(portfolio_text)
+    tool_block, found_programs = _tool_data_block(portfolio_text)
+    campaign_year = 2026
+    declared = re.search(r"20\d{2}", portfolio_text)
+    if declared:
+        campaign_year = int(declared.group(0))
+    corpus_block = _corpus_block(found_programs, campaign_year)
     stop_reason = "max_rounds"
     rounds_used = 0
     for round_no in range(1, config.MAX_ROUNDS + 1):
@@ -272,7 +368,7 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
         layer_data = (
             f"Текущий раунд: {round_no}\n\n"
             f"СПИСОК ПРОГРАММ (programs.md):\n{programs_text}\n\n"
-            "ЧАНКИ КОРПУСА:\n(не переданы — поиск подключается позже, B1.4)\n"
+            f"ЧАНКИ КОРПУСА:\n{corpus_block}\n"
         )
         answer, tokens = _ask("layer.md", layer_data)
         total_tokens += tokens

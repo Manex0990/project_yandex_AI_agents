@@ -10,7 +10,6 @@ import pytest
 from app import config, orchestrator
 from app.orchestrator import validate_admission_options, validate_exchange
 from app.providers import yandex
-from app.services import sanitizer, scanner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "app" / "prompts"
@@ -422,5 +421,120 @@ def test_live_cycle_request_to_remarks(monkeypatch, tmp_path):
     for name in ("request.md", "programs.md", "remarks.md"):
         text = (tmp_path / name).read_text(encoding="utf-8")
         assert validate_exchange(text) == []
+
+
+def control_portfolio(name):
+    """Контрольный портфель из EVAL.md (раздел 5)."""
+    return json.loads(
+        (REPO_ROOT / "tests" / "fixtures" / f"portfolio_control_{name}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+
+def test_a14_control_portfolio_rebuild(monkeypatch, tmp_path):
+    """A1.4: контрольный портфель → чанки корпуса с цитатами → пересборка списка."""
+    layer_blocks = []
+
+    def fake_ask(role_file, data_block):
+        round_no = int(re.search(r"Текущий раунд: (\d+)", data_block).group(1))
+        if role_file == "searcher.md":
+            university = re.search(
+                r"['\"]university['\"]: ['\"]([^'\"]+)['\"]", data_block
+            ).group(1)
+            chance = "средняя" if round_no == 1 else "надёжная"
+            body = f"1. «Тестовая программа», {university} — балл 227, шанс: {chance}\n"
+            if round_no > 1:
+                body += "Условия проверены по замечаниям Юриста.\n"
+            return (f"kind: programs\nround: {round_no}\n\n## СПИСОК\n{body}", 10)
+        layer_blocks.append(data_block)
+        citation = re.search(r"(?m)^([^#\n]+ → [^#\n]+ → [^#\n]+)$", data_block)
+        assert citation, "Юрист получил чанки без метаданных «вуз → документ → страница»"
+        remarks = (
+            f"kind: remarks\nround: {round_no}\n\n## ЗАМЕЧАНИЯ\n"
+            f"{citation.group(1)}: условие «Тестовой программы» требует проверки\n"
+        )
+        return (remarks, 10)
+
+    monkeypatch.setattr(orchestrator, "_ask", fake_ask)
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    result = orchestrator.run_cycle(
+        "Ищу бюджет по информатике.", portfolio=control_portfolio("base")
+    )
+    assert result["rounds_used"] == config.MAX_ROUNDS
+    assert result["stop_reason"] == "max_rounds"
+    corpus = layer_blocks[0].split("ЧАНКИ КОРПУСА:\n", 1)[1]
+    assert "стр. " in corpus, "чанки без страниц"
+    assert "\n    " in corpus, "чанки вставлены без экранирования санитайзером"
+    rebuilt = (tmp_path / "programs.md").read_text(encoding="utf-8")
+    assert f"round: {config.MAX_ROUNDS}" in rebuilt
+    assert "надёжная" in rebuilt, "пересобранный список не учёл замечания"
+
+
+def test_a14_university_out_of_corpus_honest_no_data(monkeypatch, tmp_path):
+    """A1.4: вуз вне корпуса — «данных нет» в блоке чанков, цитаты не выдумываются."""
+    from app.services.portfolio import validate_portfolio
+
+    assert validate_portfolio(control_portfolio("benefits")) == []
+
+    def fake_ask(role_file, data_block):
+        if role_file == "searcher.md":
+            programs = (
+                "kind: programs\nround: 1\n\n## СПИСОК\n"
+                "1. «Тестовая программа», Осакский университет — балл 200, шанс: средняя\n"
+            )
+            return (programs, 10)
+        assert "Осакский университет: Данных нет" in data_block
+        remarks = (
+            "kind: remarks\nround: 1\n\n## ЗАМЕЧАНИЯ\n"
+            "Осакский университет: данных нет — правила вуза вне корпуса\n"
+        )
+        return (remarks, 10)
+
+    monkeypatch.setattr(orchestrator, "_ask", fake_ask)
+    monkeypatch.setattr(
+        orchestrator,
+        "_find_programs",
+        lambda **kwargs: {
+            "programs": [
+                {"university": "Осакский университет", "program": "информатика"}
+            ],
+            "total": 1,
+        },
+    )
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    result = orchestrator.run_cycle(
+        "Есть шансы в Осакский университет?", portfolio=control_portfolio("benefits")
+    )
+    assert result["stop_reason"] == "no_claims"
+    remarks = (tmp_path / "remarks.md").read_text(encoding="utf-8")
+    assert validate_exchange(remarks) == []
+
+
+def test_a14_live_cycle_control_portfolio(monkeypatch, tmp_path):
+    """A1.4: живой прогон на реальном корпусе и API — цитаты и пересборка (B3.4)."""
+    if os.environ.get("RUN_LIVE_API") != "1":
+        pytest.skip("живой прогон A1.4: запустите с RUN_LIVE_API=1")
+    from dotenv import load_dotenv
+
+    load_dotenv(REPO_ROOT / ".env")
+    if not os.environ.get("YANDEX_API_KEY"):
+        pytest.skip("нет ключей в .env")
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    monkeypatch.setattr(config, "MAX_ROUNDS", 2)
+    result = orchestrator.run_cycle(
+        "Ищу бюджет по информатике в Санкт-Петербурге.",
+        portfolio=control_portfolio("base"),
+    )
+    assert result["rounds_used"] >= 1
+    assert result["stop_reason"] in ("no_claims", "max_rounds")
+    assert result["total_tokens"] > 0
+    remarks = (tmp_path / "remarks.md").read_text(encoding="utf-8")
+    programs = (tmp_path / "programs.md").read_text(encoding="utf-8")
+    assert validate_exchange(remarks) == []
+    assert validate_exchange(programs) == []
+    if result["stop_reason"] == "max_rounds":
+        assert "round: 2" in programs, "список не пересобран по замечаниям"
+        assert orchestrator.CITATION_RE.search(remarks), "в замечаниях нет цитаты"
 
 
