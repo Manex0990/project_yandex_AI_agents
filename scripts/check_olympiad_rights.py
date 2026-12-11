@@ -66,10 +66,29 @@ def main():
                     f"страница {source['page']}"
                 )
             checked += 1
+    quota_rules = json.loads((ROOT / "data/catalog/quota_rights.json").read_bytes())
+    for rule in quota_rules:
+        for source in rule["sources"]:
+            path = ROOT / source["document"]
+            key = (path, source["page"])
+            if key not in source_text:
+                if path not in readers:
+                    readers[path] = PdfReader(path)
+                source_text[key] = normalize(
+                    readers[path].pages[source["page"] - 1].extract_text() or ""
+                )
+            quote = normalize(source["quote"] or "")
+            if not quote or quote not in source_text[key]:
+                errors.append(
+                    f"{rule['university']} {rule['quota']} {rule['basis']}: "
+                    f"цитата не найдена на странице {source['page']}"
+                )
+            checked += 1
     for error in errors:
         print(error)
     print(
-        f"Проверено записей: {len(rules)}; цитат: {checked}; расхождений: {len(errors)}."
+        f"Проверено олимпиадных записей: {len(rules)}; квотных: {len(quota_rules)}; "
+        f"цитат: {checked}; расхождений: {len(errors)}."
     )
     if errors:
         raise SystemExit(1)

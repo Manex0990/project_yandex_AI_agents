@@ -191,6 +191,33 @@ def test_catalog_tools_over_stdio():
                 rights.structured_content
             )
 
+            quota = await session.call_tool(
+                "check_special_rights",
+                {
+                    "university": "СПбГУ",
+                    "quota": "special",
+                    "quota_basis": "child_disability",
+                    "quota_basis_confirmed": True,
+                },
+            )
+            assert not quota.is_error
+            assert quota.structured_content["status"] == "право есть"
+            assert (
+                quota.structured_content["matches"][0]["contest_admission"]
+                == "не подтверждено"
+            )
+
+            route_score = await session.call_tool(
+                "calc_score",
+                {
+                    "university": "СПбГУ",
+                    "ege_scores": SCORE_CASE_EGE,
+                    "route": "general",
+                },
+            )
+            assert not route_score.is_error
+            assert route_score.structured_content["route"] == "general"
+
             eligibility = await session.call_tool(
                 "check_eligibility",
                 {
@@ -730,12 +757,27 @@ def test_calc_score_olympiad_routes_and_duplicate_guard():
     assert bvi["status"] == "bvi" and bvi["total_score"] is None
     score = calc_score(
         **args,
-        ege_scores=SCORE_CASE_EGE,
+        ege_scores={"Математика": 80, "Информатика": 89, "Русский язык": 91},
         admission_basis="score_100",
         replacement_subject="Математика",
     )
     assert score["status"] == "ok" and score["total_score"] == 280
     assert score["applied_replacement"]["score"] == 100
+    assert score["applied_replacement"]["original_score"] == 80
+    assert any(
+        item.get("original_score") == 80 and item["score"] == 100
+        for item in score["breakdown"]
+    )
+    distinct = calc_score(
+        **args,
+        ege_scores={"Математика": 80, "Информатика": 89, "Русский язык": 91},
+        achievements=["gto"],
+        achievements_independent=True,
+        admission_basis="score_100",
+        replacement_subject="Математика",
+    )
+    assert distinct["total_score"] == 290
+    assert distinct["achievement_score"] == 10
     blocked = calc_score(
         **args,
         ege_scores=SCORE_CASE_EGE,
@@ -745,6 +787,32 @@ def test_calc_score_olympiad_routes_and_duplicate_guard():
     )
     assert blocked["status"] == "route_unconfirmed"
     assert blocked["total_score"] is None
+
+
+def test_bvi_diploma_is_not_counted_as_achievement():
+    from app.mcp_server import calc_score
+
+    result = calc_score(
+        "СПбГУ",
+        {"Математика": 90},
+        achievements=["spbu_olympiad"],
+        program_code="01.03.02",
+        program="Современное программирование",
+        route="bvi",
+        olympiad={
+            "kind": "list",
+            "olympiad": "Олимпиада школьников Санкт-Петербургского государственного университета",
+            "profile": "Математика",
+            "level": "I",
+            "diploma": "winner",
+            "class_year": 11,
+            "olympiad_year": 2026,
+        },
+        achievements_independent=True,
+    )
+    assert result["status"] == "route_unconfirmed"
+    assert result["total_score"] is None
+    assert "повторного учёта" in result["message"]
 
 
 def test_eligibility_uses_confirmed_olympiad_right():
@@ -809,7 +877,7 @@ def test_unchecked_quota_is_not_treated_as_general(quota):
     ],
 )
 def test_quota_basis_is_separate_from_admission(university, code, quota, basis, page):
-    from app.mcp_server import check_eligibility
+    from app.mcp_server import check_eligibility, check_special_rights
 
     result = check_eligibility(
         university,
@@ -822,6 +890,37 @@ def test_quota_basis_is_separate_from_admission(university, code, quota, basis, 
     assert result["checks"][0]["status"] == "ok"
     assert result["sources"][0]["page"] == page
     assert result["status"] == "не подтверждено"
+    right = check_special_rights(
+        university=university,
+        program_code=code,
+        quota=quota,
+        quota_basis=basis,
+        quota_basis_confirmed=True,
+    )
+    assert right["status"] == "право есть"
+    assert right["right"] == quota
+    assert right["matches"][0]["contest_admission"] == "не подтверждено"
+    if university == "НИУ МЭИ":
+        exam = next(
+            item
+            for item in right["checks"]
+            if item["condition"] == "вступительные испытания"
+        )
+        assert exam["status"] == "информационно"
+        assert any(source["page"] == 14 for source in exam["sources"])
+
+
+def test_target_quota_without_verified_rule():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="СПбГУ",
+        quota="target",
+        quota_basis="target_contract",
+        quota_basis_confirmed=True,
+    )
+    assert result["status"] == "не подтверждено"
+    assert result["right"] is None
 
 
 def test_quota_basis_citations_match_pdf():
@@ -830,7 +929,7 @@ def test_quota_basis_citations_match_pdf():
     from scripts.check_olympiad_rights import normalize
 
     rules = json.loads((ROOT / "data/catalog/quota_rights.json").read_bytes())
-    assert len(rules) == 4
+    assert len(rules) == 16
     for rule in rules:
         for source in rule["sources"]:
             page = PdfReader(ROOT / source["document"]).pages[source["page"] - 1]

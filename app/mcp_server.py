@@ -89,6 +89,10 @@ class ScoreResult(TypedDict):
     right_sources: NotRequired[list[dict]]
     applied_replacement: NotRequired[dict | None]
     quota_checks: NotRequired[list[dict]]
+    route: NotRequired[str]
+    competition: NotRequired[str]
+    sources: NotRequired[list[dict]]
+    caveats: NotRequired[list[str]]
 
 
 @cache
@@ -154,12 +158,15 @@ def quota_check(university, year, funding, quota, basis, basis_confirmed):
         status, detail = "fail", "Категория не подтверждена"
     else:
         status, detail = "unknown", "Нужно подтвердить документы на основание квоты"
-    return {
+    result = {
         "condition": "основание квоты",
         "status": status,
         "detail": detail,
         "sources": rule["sources"],
     }
+    if "exam_condition" in rule:
+        result["exam_condition"] = rule["exam_condition"]
+    return result
 
 
 def latest_admissions(admissions, funding):
@@ -306,7 +313,21 @@ def calc_score(
     quota: Literal["general", "special", "separate", "target"] = "general",
     quota_basis: str | None = None,
     quota_basis_confirmed: bool | None = None,
+    route: Literal["general", "bvi", "quota"] | None = None,
 ) -> ScoreResult:
+    if route == "bvi" and admission_basis == "exams":
+        admission_basis = "bvi"
+    if route == "bvi" and admission_basis != "bvi":
+        raise ValueError("Маршрут БВИ несовместим с выбранным основанием")
+    if route == "general" and (quota != "general" or admission_basis == "bvi"):
+        raise ValueError("Общий маршрут несовместим с квотой или БВИ")
+    route_name = route or (
+        "quota"
+        if quota != "general"
+        else "bvi"
+        if admission_basis == "bvi"
+        else "general"
+    )
     if (not ege_scores and admission_basis != "bvi") or any(
         not 0 <= score <= 100 for score in ege_scores.values()
     ):
@@ -316,7 +337,7 @@ def calc_score(
 
     replacement = None
     right_sources = []
-    if admission_basis != "exams" or quota != "general":
+    if admission_basis != "exams" or quota != "general" or route_name == "quota":
         route_result: ScoreResult = {
             "status": "route_unconfirmed",
             "message": "основание поступления не подтверждено",
@@ -331,14 +352,23 @@ def calc_score(
             "unconfirmed_achievements": [],
             "right_sources": [],
             "applied_replacement": None,
+            "route": route_name,
+            "competition": quota,
+            "sources": [],
+            "caveats": [],
         }
-        if quota != "general":
+        if route_name == "quota":
+            if quota == "general":
+                route_result["message"] = "укажите вид квоты"
+                return route_result
             quota_result = quota_check(
                 university, year, funding, quota, quota_basis, quota_basis_confirmed
             )
             route_result["message"] = "условия квоты для конкурса не подтверждены"
             route_result["quota_checks"] = [quota_result]
             route_result["right_sources"] = quota_result["sources"]
+            route_result["sources"] = quota_result["sources"]
+            route_result["caveats"] = ["Место и допуск на конкурс не подтверждены"]
             return route_result
         if not program_code or not program or not olympiad:
             return route_result
@@ -375,6 +405,20 @@ def calc_score(
             return route_result
         right_sources = matched["sources"]
         route_result["right_sources"] = right_sources
+        route_result["sources"] = right_sources
+        route_result["caveats"] = rights["caveats"]
+        independent_codes = {
+            "gto",
+            "honors_document",
+            "honors_medal",
+            "volunteering_100",
+            "military_service",
+        }
+        if any(normalize(code) not in independent_codes for code in achievements or ()):
+            route_result["message"] = (
+                "не подтверждено отсутствие повторного учёта диплома"
+            )
+            return route_result
         if admission_basis == "bvi":
             route_result["status"] = "bvi"
             route_result["message"] = (
@@ -397,8 +441,13 @@ def calc_score(
         if subject is None:
             route_result["message"] = "предмет замены не найден среди результатов"
             return route_result
+        original_score = ege_scores[subject]
         ege_scores = dict(ege_scores, **{subject: 100})
-        replacement = {"subject": subject, "score": 100}
+        replacement = {
+            "subject": subject,
+            "original_score": original_score,
+            "score": 100,
+        }
 
     codes = list(dict.fromkeys(normalize(code) for code in achievements or ()))
     name = normalize(university)
@@ -428,6 +477,10 @@ def calc_score(
             "breakdown": [],
             "cap_citation": None,
             "unconfirmed_achievements": unconfirmed,
+            "route": route_name,
+            "competition": quota,
+            "sources": right_sources,
+            "caveats": [],
         }
 
     best_by_group = {}
@@ -447,7 +500,13 @@ def calc_score(
             }
 
     breakdown = list(best_by_group.values())
-    achievement_score = min(rule["cap"], sum(item["points"] for item in breakdown))
+    if replacement:
+        breakdown.append(
+            {"kind": "replacement", **replacement, "sources": right_sources}
+        )
+    achievement_score = min(
+        rule["cap"], sum(item["points"] for item in best_by_group.values())
+    )
     ege_score = sum(ege_scores.values())
     result: ScoreResult = {
         "status": "ok",
@@ -461,6 +520,12 @@ def calc_score(
         "breakdown": breakdown,
         "cap_citation": score_citation(rule, rule["cap_page"], rule["cap_section"]),
         "unconfirmed_achievements": [],
+        "route": route_name,
+        "competition": quota,
+        "sources": right_sources
+        + [item["citation"] for item in best_by_group.values()]
+        + [score_citation(rule, rule["cap_page"], rule["cap_section"])],
+        "caveats": rights["caveats"] if admission_basis != "exams" else [],
     }
     if admission_basis != "exams":
         result["right_sources"] = right_sources
@@ -920,6 +985,10 @@ def check_special_rights(
     olympiad_year: int | None = None,
     ege_scores: dict[str, int] | None = None,
     campaign: int = 2026,
+    quota: Literal["special", "separate", "target"] | None = None,
+    quota_basis: str | None = None,
+    quota_basis_confirmed: bool | None = None,
+    funding: Literal["budget", "paid"] = "budget",
 ) -> SpecialRightsResult:
     if kind not in (None, "vseros", "list"):
         raise ValueError("Укажите вид олимпиады vseros или list")
@@ -946,6 +1015,55 @@ def check_special_rights(
         "universities_without_data": [],
         "caveats": [],
     }
+    if quota is not None:
+        if kind or stage or level or olympiad or profile or diploma:
+            raise ValueError(
+                "Квоту и олимпиадное право проверяйте отдельными запросами"
+            )
+        if not university:
+            result["reason"] = "укажите вуз для проверки квоты"
+            return result
+        check = quota_check(
+            university, campaign, funding, quota, quota_basis, quota_basis_confirmed
+        )
+        result["checks"] = [
+            check,
+            {
+                "condition": "место и допуск на конкурс",
+                "status": "unknown",
+                "detail": "Наличие места и допуск на конкретный конкурс не проверены",
+                "sources": [],
+            },
+        ]
+        result["sources"] = check["sources"]
+        result["caveats"] = ["Место и допуск на конкурс не подтверждены"]
+        if check["status"] == "ok" and "exam_condition" in check:
+            result["checks"].append(
+                {
+                    "condition": "вступительные испытания",
+                    "status": "информационно",
+                    "detail": check["exam_condition"],
+                    "sources": check["sources"],
+                }
+            )
+        if check["status"] == "ok":
+            result["status"] = "право есть"
+            result["right"] = quota
+            result["reason"] = "основание квоты подтверждено вызывающей стороной"
+            result["matches"] = [
+                {
+                    "university": university,
+                    "program_code": program_code,
+                    "program": program,
+                    "right": quota,
+                    "basis": quota_basis,
+                    "basis_confirmed": True,
+                    "contest_admission": "не подтверждено",
+                }
+            ]
+        else:
+            result["reason"] = check["detail"]
+        return result
     aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
     alias = next(
         (
