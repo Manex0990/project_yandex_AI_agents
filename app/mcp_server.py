@@ -1,7 +1,10 @@
 import json
 import os
+import warnings
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import cache, wraps
+from inspect import signature
 from pathlib import Path
 from time import perf_counter
 from typing import Literal, NotRequired, TypedDict
@@ -22,6 +25,7 @@ MCP_LOG_PATH = Path(
     os.environ.get("MCP_CALLS_PATH", CATALOG_PATH.parents[1] / "logs/mcp_calls.jsonl")
 )
 server = MCPServer("Каталог программ")
+MCP_CALL_ACTIVE = ContextVar("mcp_call_active", default=False)
 
 EGE_ALIASES = {
     "информатика и икт": "информатика",
@@ -188,43 +192,91 @@ def latest_admissions(admissions, funding):
     return latest
 
 
+def mcp_outcome(result):
+    if result.get("status") in {
+        "не подтверждено", "не допущен", "права нет",
+        "coefficient_unconfirmed", "route_unconfirmed",
+    }:
+        return "refusal"
+    if result.get("results") and all(item.get("status") == "no_category" for item in result["results"]):
+        return "refusal"
+    return "ok"
+
+
+def write_mcp_log(tool, parameters, started, outcome):
+    try:
+        MCP_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with MCP_LOG_PATH.open("a", encoding="utf-8") as log:
+            log.write(
+                json.dumps(
+                    {
+                        "caller": "неизвестен",
+                        "tool": tool,
+                        "parameters": parameters,
+                        "time": datetime.now(timezone.utc).isoformat(),
+                        "duration_ms": round((perf_counter() - started) * 1000, 3),
+                        "outcome": outcome,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    except OSError:
+        try:
+            warnings.warn("Не удалось записать журнал вызовов MCP", stacklevel=2)
+        except Warning:
+            pass
+
+
 def log_mcp_call(function):
+    parameters = tuple(signature(function).parameters)
+
     @wraps(function)
     def logged(*args, **kwargs):
+        if MCP_CALL_ACTIVE.get():
+            return function(*args, **kwargs)
+        token = MCP_CALL_ACTIVE.set(True)
         started = perf_counter()
         outcome = "error"
         try:
             result = function(*args, **kwargs)
-            outcome = (
-                "refused"
-                if result.get("status")
-                in {
-                    "не подтверждено",
-                    "не допущен",
-                    "права нет",
-                    "coefficient_unconfirmed",
-                    "route_unconfirmed",
-                }
-                else "ok"
-            )
+            outcome = mcp_outcome(result)
             return result
         finally:
-            MCP_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with MCP_LOG_PATH.open("a", encoding="utf-8") as log:
-                log.write(
-                    json.dumps(
-                        {
-                            "tool": function.__name__,
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "duration_ms": round((perf_counter() - started) * 1000, 3),
-                            "outcome": outcome,
-                        },
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
+            MCP_CALL_ACTIVE.reset(token)
+            names = [name for index, name in enumerate(parameters) if index < len(args) or name in kwargs]
+            write_mcp_log(function.__name__, names, started, outcome)
 
     return logged
+
+
+async def log_mcp_request(ctx, call_next):
+    tools = {
+        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
+        "rank_chances", "estimate_cost",
+    }
+    params = ctx.params if isinstance(ctx.params, dict) else {}
+    name = params.get("name")
+    if ctx.method != "tools/call" or not isinstance(name, str) or name not in tools:
+        return await call_next(ctx)
+    arguments = params.get("arguments")
+    arguments = arguments if isinstance(arguments, dict) else {}
+    names = [key for key in signature(globals()[name]).parameters if key in arguments]
+    started = perf_counter()
+    outcome = "error"
+    token = MCP_CALL_ACTIVE.set(True)
+    try:
+        result = await call_next(ctx)
+        content = result.model_dump(by_alias=True) if hasattr(result, "model_dump") else result
+        if isinstance(content, dict) and not content.get("isError", False):
+            outcome = mcp_outcome(content.get("structuredContent") or {})
+        return result
+    finally:
+        MCP_CALL_ACTIVE.reset(token)
+        write_mcp_log(name, names, started, outcome)
+
+
+server.middleware.append(log_mcp_request)
 
 
 @server.tool(

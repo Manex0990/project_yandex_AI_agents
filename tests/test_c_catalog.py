@@ -12,15 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "Информатика": 89}
 
 
-@pytest.fixture(autouse=True)
-def isolate_mcp_log(tmp_path, monkeypatch):
-    log_path = tmp_path / "mcp_calls.jsonl"
-    monkeypatch.setenv("MCP_CALLS_PATH", str(log_path))
-    from app import mcp_server
-
-    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", log_path)
-
-
 def test_university_aliases_cover_catalog():
     programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
     aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
@@ -171,6 +162,28 @@ def test_catalog_tools_over_stdio():
                 "estimate_cost",
             }
 
+            from app.mcp_server import find_programs
+
+            expected = find_programs.__wrapped__(direction="01.03.01", limit=1)
+            first = await session.call_tool(
+                "find_programs", {"direction": "01.03.01", "limit": 1}
+            )
+            assert first.structured_content == expected
+            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            assert len(lines) == 1
+            record = json.loads(lines[0])
+            assert record["tool"] == "find_programs" and record["outcome"] == "ok"
+            assert set(record) == {"caller", "tool", "parameters", "time", "duration_ms", "outcome"}
+            failed = await session.call_tool("find_programs", {"limit": 0})
+            assert failed.is_error
+            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            assert len(lines) == 2 and json.loads(lines[-1])["outcome"] == "error"
+            invalid = await session.call_tool("find_programs", {"limit": "не число"})
+            assert invalid.is_error
+            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            assert len(lines) == 3 and json.loads(lines[-1])["outcome"] == "error"
+            assert "не число" not in lines[-1]
+
             rights = await session.call_tool(
                 "check_special_rights",
                 {
@@ -218,12 +231,15 @@ def test_catalog_tools_over_stdio():
             assert not route_score.is_error
             assert route_score.structured_content["route"] == "general"
 
+            before_cost = len(Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines())
             cost = await session.call_tool(
                 "estimate_cost",
                 {"university": "СПбГУ", "program_code": "46.03.01", "program": "Археология"},
             )
             assert not cost.is_error
             assert cost.structured_content["status"] == "не подтверждено"
+            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            assert len(lines) == before_cost + 1 and json.loads(lines[-1])["outcome"] == "refusal"
             assert {"base", "applied", "conditional", "incompatible", "total", "sources", "caveats"} <= set(
                 cost.structured_content
             )
@@ -872,16 +888,58 @@ def test_mcp_log_has_no_input(tmp_path, monkeypatch):
 
     log_path = tmp_path / "mcp_calls.jsonl"
     monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", log_path)
+    monkeypatch.setenv("LLM_API_KEY", "secret_test_key")
     mcp_server.calc_score("МГУ", SCORE_CASE_EGE, [])
     mcp_server.calc_score("МГУ", SCORE_CASE_EGE, ["secret_input"])
+    with pytest.raises(ValueError):
+        mcp_server.find_programs(limit=0)
     entries = [
         json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
     ]
-    assert [entry["outcome"] for entry in entries] == ["ok", "refused"]
+    assert [entry["outcome"] for entry in entries] == ["ok", "refusal", "error"]
     assert all(
-        set(entry) == {"tool", "time", "duration_ms", "outcome"} for entry in entries
+        set(entry) == {"caller", "tool", "parameters", "time", "duration_ms", "outcome"}
+        for entry in entries
     )
-    assert "secret_input" not in log_path.read_text(encoding="utf-8")
+    assert entries[0]["parameters"] == ["university", "ege_scores", "achievements"]
+    assert entries[2]["parameters"] == ["limit"]
+    text = log_path.read_text(encoding="utf-8")
+    assert all(value not in text for value in ("secret_input", "secret_test_key", "МГУ", "Математика"))
+
+
+def test_log_all_tools_and_nested_call(tmp_path, monkeypatch):
+    from app import mcp_server
+
+    log_path = tmp_path / "calls.jsonl"
+    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", log_path)
+    mcp_server.find_programs(limit=1)
+    mcp_server.calc_score("МГУ", SCORE_CASE_EGE)
+    mcp_server.check_eligibility("НИУ МЭИ", "09.03.01", {})
+    mcp_server.check_special_rights("СПбГУ")
+    mcp_server.rank_chances(None, None, [])
+    mcp_server.estimate_cost("СПбГУ", "46.03.01", "Археология")
+    mcp_server.calc_score(
+        "СПбГУ", {}, admission_basis="bvi", program_code="01.03.02",
+        program="Современное программирование",
+        olympiad={"kind": "vseros", "stage": "заключительный", "profile": "Математика",
+                  "diploma": "winner", "olympiad_year": 2023},
+    )
+    entries = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert [entry["tool"] for entry in entries] == [
+        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
+        "rank_chances", "estimate_cost", "calc_score",
+    ]
+    assert all(entry["caller"] == "неизвестен" and entry["duration_ms"] >= 0 for entry in entries)
+
+
+def test_logging_failure_does_not_change_answer(tmp_path, monkeypatch):
+    from app import mcp_server
+
+    expected = mcp_server.find_programs.__wrapped__(limit=1)
+    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", tmp_path)
+    with pytest.warns(UserWarning, match="Не удалось записать журнал"):
+        actual = mcp_server.find_programs(limit=1)
+    assert actual == expected
 
 
 def test_calc_score_olympiad_routes_and_duplicate_guard():
