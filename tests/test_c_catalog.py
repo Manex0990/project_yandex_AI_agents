@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -9,6 +10,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "Информатика": 89}
+
+
+@pytest.fixture(autouse=True)
+def isolate_mcp_log(tmp_path, monkeypatch):
+    log_path = tmp_path / "mcp_calls.jsonl"
+    monkeypatch.setenv("MCP_CALLS_PATH", str(log_path))
+    from app import mcp_server
+
+    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", log_path)
 
 
 def test_university_aliases_cover_catalog():
@@ -140,7 +150,10 @@ def test_catalog_tools_over_stdio():
 
     async def check_catalog():
         server = StdioServerParameters(
-            command=sys.executable, args=["-m", "app.mcp_server"], cwd=ROOT
+            command=sys.executable,
+            args=["-m", "app.mcp_server"],
+            cwd=ROOT,
+            env=dict(os.environ),
         )
         async with (
             asyncio.timeout(20),
@@ -153,7 +166,30 @@ def test_catalog_tools_over_stdio():
                 "find_programs",
                 "calc_score",
                 "check_eligibility",
+                "check_special_rights",
+                "rank_chances",
+                "estimate_cost",
             }
+
+            rights = await session.call_tool(
+                "check_special_rights",
+                {
+                    "university": "СПбГУ",
+                    "program_code": "01.03.02",
+                    "program": "Современное программирование",
+                    "kind": "vseros",
+                    "stage": "заключительный",
+                    "profile": "Математика",
+                    "diploma": "winner",
+                    "olympiad_year": 2022,
+                },
+            )
+            assert not rights.is_error
+            assert rights.structured_content["status"] == "право есть"
+            assert rights.structured_content["right"] == "bvi"
+            assert {"matches", "checks", "sources", "caveats"} <= set(
+                rights.structured_content
+            )
 
             eligibility = await session.call_tool(
                 "check_eligibility",
@@ -323,7 +359,9 @@ def test_coord_rows_have_sources():
 
 
 def test_coord_report_lists_pilots():
-    report = (ROOT / "docs/table_extraction_coords_report.md").read_text(encoding="utf-8")
+    report = (ROOT / "docs/table_extraction_coords_report.md").read_text(
+        encoding="utf-8"
+    )
     assert all(name in report for name in ("НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ"))
     assert "Строкам нужна ручная проверка" in report
 
@@ -424,3 +462,376 @@ def test_check_eligibility_no_rules():
     assert result["status"] == "не подтверждено"
     assert result["reason"] == "правила не подтверждены"
     assert result["sources"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "year", "status"),
+    [
+        ("заключительный", 2022, "право есть"),
+        ("заключительный", 2021, "права нет"),
+        ("заключительный", None, "не подтверждено"),
+        ("региональный", 2023, "права нет"),
+    ],
+)
+def test_special_rights_vsosh_stage_and_year(stage, year, status):
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="СПбГУ",
+        program_code="01.03.02",
+        program="Современное программирование",
+        kind="vseros",
+        stage=stage,
+        profile="Математика",
+        diploma="winner",
+        class_year=9,
+        olympiad_year=year,
+    )
+    assert result["status"] == status
+    if year is None:
+        assert result["reason"] == "год олимпиады не указан"
+
+
+def test_special_rights_mpei_shared_options():
+    rules = json.loads((ROOT / "data/catalog/olympiad_rights.json").read_bytes())
+    mpei = [rule for rule in rules if rule["short"] == "НИУ МЭИ"]
+    assert len(mpei) == 10
+    assert all(rule["options"] == mpei[0]["options"] for rule in mpei)
+    assert all("строки 1–27" in rule["note"] for rule in mpei)
+    assert all(
+        {78, 79} <= {source["page"] for source in rule["sources"]} for rule in mpei
+    )
+
+
+def test_special_rights_archaeology_history():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="СПбГУ",
+        program_code="46.03.01",
+        program="Археология",
+        kind="vseros",
+        stage="заключительный",
+        profile="История",
+        diploma="prize",
+        olympiad_year=2023,
+    )
+    assert result["status"] == "право есть"
+    assert result["right"] == "bvi"
+    assert any(source["page"] == 52 for source in result["sources"])
+
+
+def test_special_rights_listed_and_historical_level():
+    from app.mcp_server import check_special_rights
+
+    args = {
+        "university": "СПбГУ",
+        "program_code": "01.03.02",
+        "program": "Современное программирование",
+        "kind": "list",
+        "olympiad": "Всероссийская олимпиада школьников «Высшая проба»",
+        "profile": "Математика",
+        "level": "I",
+        "diploma": "prize",
+        "class_year": 11,
+        "ege_scores": {"Математика": 85},
+    }
+    current = check_special_rights(**args, olympiad_year=2026)
+    assert current["status"] == "право есть"
+    historical = check_special_rights(**args, olympiad_year=2023)
+    assert historical["status"] == "право есть"
+    assert historical["caveats"]
+    assert any(item["status"] == "информационно" for item in historical["checks"])
+    mismatch = check_special_rights(**(args | {"level": "II"}), olympiad_year=2026)
+    assert mismatch["status"] == "права нет"
+    assert any(source["page"] == 81 for source in mismatch["sources"])
+
+
+def test_special_rights_requires_program_for_multiple_programs():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(university="СПбГУ", program_code="01.03.02")
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] == "набор зависит от программы"
+    assert len(result["programs"]) == 3
+
+
+def test_eligibility_preserves_program_choice_for_olympiad():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "СПбГУ",
+        "01.03.02",
+        {},
+        admission_basis="bvi",
+        olympiad={
+            "kind": "vseros",
+            "stage": "заключительный",
+            "profile": "Математика",
+            "diploma": "winner",
+            "olympiad_year": 2023,
+        },
+    )
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] == "набор зависит от программы"
+    assert len(result["programs"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("coverage", "status"),
+    [("full", "права нет"), ("partial", "не подтверждено")],
+)
+def test_special_rights_missing_profile_depends_on_coverage(
+    tmp_path, monkeypatch, coverage, status
+):
+    from app import mcp_server
+
+    rules = json.loads((ROOT / "data/catalog/olympiad_rights.json").read_bytes())
+    rule = next(
+        rule for rule in rules if rule["program"] == "Современное программирование"
+    )
+    rule["coverage"] = coverage
+    path = tmp_path / "rights.json"
+    path.write_text(json.dumps([rule], ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(mcp_server, "OLYMPIAD_RIGHTS_PATH", path)
+    result = mcp_server.check_special_rights(
+        university="СПбГУ",
+        program_code="01.03.02",
+        program="Современное программирование",
+        kind="vseros",
+        stage="заключительный",
+        profile="Неизвестный профиль",
+        diploma="winner",
+        olympiad_year=2023,
+    )
+    assert result["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("score", "status"), [(80, "право есть"), (70, "не подтверждено")]
+)
+def test_special_rights_mpei_minimum(score, status):
+    from app.mcp_server import check_special_rights
+
+    rules = json.loads((ROOT / "data/catalog/olympiad_rights.json").read_bytes())
+    option = next(option for option in rules[0]["options"] if option["kind"] == "list")
+    result = check_special_rights(
+        university="НИУ МЭИ",
+        program_code="09.03.01",
+        kind="list",
+        olympiad=option["olympiad"],
+        profile=option["profile"],
+        level=option["level"],
+        diploma="winner",
+        class_year=11,
+        olympiad_year=2026,
+        ege_scores={"Математика": score},
+    )
+    assert result["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("difference", "category"),
+    [(10, "надёжные"), (9.99, "средние"), (0, "средние"), (-0.01, "амбициозные")],
+)
+def test_rank_chances_boundaries(difference, category):
+    from app.mcp_server import rank_chances, read_catalog
+
+    program = next(
+        entry
+        for entry in read_catalog()
+        if entry["score_basis"] == "ege_per_subject"
+        and any("budget" in item for item in entry["admissions"].values())
+    )
+    year = max(year for year, item in program["admissions"].items() if "budget" in item)
+    average = program["admissions"][year]["budget"]["average_score"]
+    candidate = {
+        "university": program["university"],
+        "direction": program["direction"],
+        "program": program["program"],
+        "funding": "budget",
+        "admission_status": "допущен",
+        "comparison_confirmed": True,
+    }
+    result = rank_chances(average + difference, "ege_per_subject", [candidate])
+    assert result["results"][0]["category"] == category
+    assert result["results"][0]["year"] == int(year)
+    assert (
+        result["results"][0]["source"]
+        == program["admissions"][year]["budget"]["source"]
+    )
+    assert "не гарантия" in result["message"]
+    candidate["admission_basis"] = "bvi"
+    assert (
+        rank_chances(average, "ege_per_subject", [candidate])["results"][0]["category"]
+        is None
+    )
+
+
+def test_estimate_cost_marks_historical_price():
+    from app.mcp_server import estimate_cost, read_catalog
+
+    program = next(
+        entry
+        for entry in read_catalog()
+        if any(
+            item.get("paid", {}).get("tuition_rub_per_year") is not None
+            for item in entry["admissions"].values()
+        )
+    )
+    result = estimate_cost(
+        university=program["university"],
+        direction=program["direction"],
+        program=program["program"],
+        campaign=2030,
+    )
+    assert result["status"] == "не подтверждено"
+    assert result["current_price"] is None
+    assert result["historical_price"]["year"] < 2030
+    assert result["historical_price"]["basis"] == "historical"
+    assert result["historical_price"]["source"]
+    assert result["discounts"] == []
+
+
+def test_mcp_log_has_no_input(tmp_path, monkeypatch):
+    from app import mcp_server
+
+    log_path = tmp_path / "mcp_calls.jsonl"
+    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", log_path)
+    mcp_server.calc_score("МГУ", SCORE_CASE_EGE, [])
+    mcp_server.calc_score("МГУ", SCORE_CASE_EGE, ["secret_input"])
+    entries = [
+        json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [entry["outcome"] for entry in entries] == ["ok", "refused"]
+    assert all(
+        set(entry) == {"tool", "time", "duration_ms", "outcome"} for entry in entries
+    )
+    assert "secret_input" not in log_path.read_text(encoding="utf-8")
+
+
+def test_calc_score_olympiad_routes_and_duplicate_guard():
+    from app.mcp_server import calc_score
+
+    olympiad = {
+        "kind": "vseros",
+        "stage": "заключительный",
+        "profile": "Математика",
+        "diploma": "winner",
+        "olympiad_year": 2023,
+    }
+    args = {
+        "university": "СПбГУ",
+        "program_code": "01.03.02",
+        "program": "Современное программирование",
+        "olympiad": olympiad,
+    }
+    bvi = calc_score(**args, ege_scores={}, admission_basis="bvi")
+    assert bvi["status"] == "bvi" and bvi["total_score"] is None
+    score = calc_score(
+        **args,
+        ege_scores=SCORE_CASE_EGE,
+        admission_basis="score_100",
+        replacement_subject="Математика",
+    )
+    assert score["status"] == "ok" and score["total_score"] == 280
+    assert score["applied_replacement"]["score"] == 100
+    blocked = calc_score(
+        **args,
+        ege_scores=SCORE_CASE_EGE,
+        achievements=["gto"],
+        admission_basis="score_100",
+        replacement_subject="Математика",
+    )
+    assert blocked["status"] == "route_unconfirmed"
+    assert blocked["total_score"] is None
+
+
+def test_eligibility_uses_confirmed_olympiad_right():
+    from app.mcp_server import check_eligibility
+
+    olympiad = {
+        "kind": "vseros",
+        "stage": "заключительный",
+        "profile": "Математика",
+        "diploma": "winner",
+        "olympiad_year": 2023,
+    }
+    args = {
+        "university": "СПбГУ",
+        "program_code": "01.03.02",
+        "program": "Современное программирование (с дополнительной квалификацией «Программист»)",
+        "olympiad": olympiad,
+    }
+    bvi = check_eligibility(**args, scores={}, admission_basis="bvi")
+    assert bvi["status"] == "допущен"
+    assert bvi["right_sources"]
+    assert bvi["matched_set"] == []
+    paid = check_eligibility(**args, scores={}, admission_basis="bvi", funding="paid")
+    assert paid["status"] == "не подтверждено"
+    replaced = check_eligibility(
+        **args,
+        scores={"Математика": 20, "Информатика": 90, "Русский язык": 90},
+        admission_basis="score_100",
+        replacement_subject="Математика",
+    )
+    assert replaced["status"] == "не подтверждено"
+    assert replaced["applied_replacement"]["score"] == 100
+    assert (
+        "Математика" in replaced["matched_set"]
+        or "Математика (профильная)" in replaced["matched_set"]
+    )
+    unknown = check_eligibility(
+        **(args | {"olympiad": olympiad | {"olympiad_year": None}}),
+        scores={},
+        admission_basis="bvi",
+    )
+    assert unknown["status"] == "не подтверждено"
+
+
+@pytest.mark.parametrize("quota", ["special", "separate", "target"])
+def test_unchecked_quota_is_not_treated_as_general(quota):
+    from app.mcp_server import calc_score, check_eligibility
+
+    eligibility = check_eligibility("НИУ МЭИ", "09.03.01", SCORE_CASE_EGE, quota=quota)
+    assert eligibility["status"] == "не подтверждено"
+    assert eligibility["checks"][0]["condition"] == "основание квоты"
+    score = calc_score("НИУ МЭИ", SCORE_CASE_EGE, quota=quota)
+    assert score["status"] == "route_unconfirmed"
+    assert score["total_score"] is None
+
+
+@pytest.mark.parametrize(
+    ("university", "code", "quota", "basis", "page"),
+    [
+        ("СПбГУ", "01.03.02", "special", "child_disability", 19),
+        ("НИУ МЭИ", "09.03.01", "separate", "hero_russia", 13),
+    ],
+)
+def test_quota_basis_is_separate_from_admission(university, code, quota, basis, page):
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        university,
+        code,
+        SCORE_CASE_EGE,
+        quota=quota,
+        quota_basis=basis,
+        quota_basis_confirmed=True,
+    )
+    assert result["checks"][0]["status"] == "ok"
+    assert result["sources"][0]["page"] == page
+    assert result["status"] == "не подтверждено"
+
+
+def test_quota_basis_citations_match_pdf():
+    from pypdf import PdfReader
+
+    from scripts.check_olympiad_rights import normalize
+
+    rules = json.loads((ROOT / "data/catalog/quota_rights.json").read_bytes())
+    assert len(rules) == 4
+    for rule in rules:
+        for source in rule["sources"]:
+            page = PdfReader(ROOT / source["document"]).pages[source["page"] - 1]
+            assert normalize(source["quote"]) in normalize(page.extract_text() or "")
