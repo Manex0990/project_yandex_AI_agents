@@ -1,5 +1,6 @@
 """test_a_agents.py — реестр A: контракт обмена, промпты, цикл агентов."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -7,11 +8,39 @@ from pathlib import Path
 import pytest
 
 from app import config, orchestrator
-from app.orchestrator import validate_exchange
+from app.orchestrator import validate_admission_options, validate_exchange
 from app.providers import yandex
+from app.services import sanitizer, scanner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "app" / "prompts"
+ADMISSION_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "admission_profile.json"
+
+FAKE_ADMISSION_PROGRAMS = {
+    "programs": [
+        {
+            "university": "Тестовый вуз",
+            "program": "Прикладная информатика",
+            "city": "Санкт-Петербург",
+            "direction": "информатика",
+            "source": "https://example.org/program",
+            "admissions": {
+                "2026": {
+                    "paid": {
+                        "tuition_rub_per_year": 300000,
+                        "source": "https://example.org/program",
+                    }
+                }
+            },
+        }
+    ],
+    "total": 1,
+}
+
+
+def admission_profile():
+    """Профиль v2 из фикстуры (БВИ, квота, платные предпочтения)."""
+    return json.loads(ADMISSION_FIXTURE.read_text(encoding="utf-8"))
 
 
 def schema_exchange_examples():
@@ -93,6 +122,243 @@ def test_live_roles_on_real_api(role_file, question):
         )
 
 
+def test_a16_bvi_without_score(monkeypatch, tmp_path):
+    """A1.6: БВИ по диплому — без расчёта баллов и ранга; состояние conditional."""
+    calls = []
+
+    def fake_find_programs(**kwargs):
+        calls.append("find_programs")
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def unexpected_calc(*args, **kwargs):
+        calls.append("calc_score")
+        raise AssertionError("БВИ не должен вызывать расчёт баллов")
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", unexpected_calc)
+    result = orchestrator.admission_routes("bvi", admission_profile())
+    assert calls == ["find_programs"], "БВИ не должен вызывать расчёт и ранг"
+    assert result["options"]
+    assert all(option["competition"] == "БВИ" for option in result["options"])
+    assert all(option["score"] is None for option in result["options"])
+    assert all(option["confirmation"] == "conditional" for option in result["options"])
+    assert validate_admission_options(result["options"]) == []
+
+
+def test_a16_hundred_points_with_score(monkeypatch, tmp_path):
+    """A1.6: право на 100 баллов относится к конкретному испытанию — расчёт с ним."""
+    calls = []
+
+    def fake_find_programs(**kwargs):
+        calls.append("find_programs")
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        calls.append("calc_score")
+        assert ege_scores[profile_olympiad_exam] == 100, (
+            "100 баллов должны попасть в расчёт по испытанию диплома"
+        )
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    profile = admission_profile()
+    profile_olympiad_exam = profile["olympiads"][0]["exam_to_confirm"]
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    result = orchestrator.admission_routes("hundred_points", profile)
+    assert calls == ["find_programs", "calc_score"]
+    assert result["options"]
+    assert all(option["confirmation"] == "conditional" for option in result["options"])
+
+
+def test_a16_two_independent_grounds(monkeypatch, tmp_path):
+    """A1.6: два независимых основания → отдельные варианты одной программы."""
+    calls = []
+
+    def fake_find_programs(**kwargs):
+        calls.append("find_programs")
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        calls.append("calc_score")
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    profile = admission_profile()
+    profile["declared_grounds"] = ["квота", "целевое обучение"]
+    result = orchestrator.admission_routes("full_match", profile)
+    competitions = [option["competition"] for option in result["options"]]
+    assert competitions.count("общий") >= 1
+    assert competitions.count("квота") == 1
+    assert competitions.count("целевой") == 1
+    programs = [option["program"] for option in result["options"]]
+    assert programs.count(programs[0]) == len(programs), "варианты разных программ"
+
+
+def test_a16_narrow_question_about_achievements(monkeypatch, tmp_path):
+    """A1.6: узкий вопрос об ИД — только calc_score, без find_programs."""
+    calls = []
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        calls.append("calc_score")
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()) + 10 * len(achievements or ()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    def unexpected_find_programs(**kwargs):
+        calls.append("find_programs")
+        raise AssertionError("узкий вопрос об ИД не должен вызывать find_programs")
+
+    monkeypatch.setattr(orchestrator, "_find_programs", unexpected_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    result = orchestrator.admission_routes(
+        "narrow_achievements", admission_profile(), universities=("МГУ",)
+    )
+    assert calls == ["calc_score"]
+    assert len(result["options"]) == 1
+    assert result["options"][0]["university"] == "МГУ"
+
+
+def test_a16_paid_scenario_call_sequence(monkeypatch, tmp_path):
+    """A1.6: платный сценарий — find_programs(funding=paid), затем стоимость."""
+    calls = []
+
+    def fake_find_programs(**kwargs):
+        calls.append("find_programs")
+        assert kwargs.get("budget") is False, "платный сценарий фильтрует funding"
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    result = orchestrator.admission_routes("paid", admission_profile())
+    assert calls == ["find_programs"]
+    assert result["calls"] == ["find_programs", "cost"]
+    assert result["options"]
+    assert all(option["cost"]["rub"] == 300000 for option in result["options"])
+    assert validate_admission_options(result["options"]) == []
+
+
+def test_a17_multiple_olympiads_variants(monkeypatch, tmp_path):
+    """A1.7: несколько олимпиад → вариант на каждое испытание."""
+    profile = admission_profile()
+    profile["olympiads"] = [
+        {
+            "name": "Технологическая олимпиада",
+            "result": "победитель",
+            "exam_to_confirm": "информатика",
+        },
+        {
+            "name": "Олимпиада РАНХиГС",
+            "result": "победитель",
+            "exam_to_confirm": "обществознание",
+        },
+    ]
+    seen_scores = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_scores.append(dict(ege_scores))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    result = orchestrator.admission_routes("hundred_points", profile)
+    assert result["calls"] == ["find_programs", "calc_score", "calc_score"]
+    competitions = " | ".join(option["competition"] for option in result["options"])
+    assert "информатика" in competitions
+    assert "обществознание" in competitions
+    assert seen_scores[0]["информатика"] == 100
+    assert seen_scores[1]["обществознание"] == 100
+
+
+def test_a17_score_update_rechecks(monkeypatch, tmp_path):
+    """A1.7: исправление подтверждающего балла — проверка для нового профиля."""
+    seen_scores = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_scores.append(dict(ege_scores))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    totals = []
+    for math_score in (74, 90):
+        profile = admission_profile()
+        profile["ege_scores"]["математика"] = math_score
+        result = orchestrator.admission_routes("hundred_points", profile)
+        # право на 100 баллов замещает балл по испытанию (информатика)
+        totals.append(result["options"][0]["score"]["total"])
+    assert totals == [245, 261]
+
+
+def test_a17_campaign_change_updates_options(monkeypatch, tmp_path):
+    """A1.7: смена кампании — варианты несут новую кампанию."""
+    for campaign in ("приём 2026", "приём 2027"):
+        profile = admission_profile()
+        profile["campaign"] = campaign
+        result = orchestrator.admission_routes("bvi", profile)
+        assert all(option["campaign"] == campaign for option in result["options"])
+
+
+def test_a17_achievements_with_quota(monkeypatch, tmp_path):
+    """A1.7: сочетание ИД и квоты — общий с ИД и отдельная квота."""
+    seen_achievements = []
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        seen_achievements.append(list(achievements or ()))
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()) + 10 * len(achievements or ()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    profile = admission_profile()
+    profile["declared_grounds"] = ["квота"]
+    result = orchestrator.admission_routes("full_match", profile)
+    general = next(
+        option for option in result["options"] if option["competition"] == "общий"
+    )
+    quota = next(
+        option for option in result["options"] if option["competition"] == "квота"
+    )
+    assert general["score"]["total"] == 247
+    assert quota["confirmation"] == "conditional"
+    assert seen_achievements == [["gto", "honors_document"]]
+
+
 def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
     """A1.3: лимит раундов — 4-й не начинается (поток цикла, детерминированно)."""
     calls = []
@@ -118,6 +384,7 @@ def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(orchestrator, "_ask", fake_ask)
+    monkeypatch.setattr(orchestrator, "_find_programs", lambda **kwargs: "[]")
     monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
     result = orchestrator.run_cycle("Проверка лимита раундов.")
     assert result["rounds_used"] == config.MAX_ROUNDS
