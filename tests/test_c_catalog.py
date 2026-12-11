@@ -245,6 +245,38 @@ def test_catalog_tools_over_stdio():
             assert program["source"].startswith("https://abiturient.spbu.ru/")
             assert program["ege_subjects_source"].endswith("VI_2026.pdf#page=1")
             assert set(program["admissions"]["2024"]) == {"budget"}
+            candidate = {
+                "university": program["university"],
+                "program_code": program["program_code"],
+                "direction": program["direction"],
+                "program": program["program"],
+                "funding": "budget",
+                "admission_status": "допущен",
+                "comparison_confirmed": True,
+            }
+            ranked = await session.call_tool(
+                "rank_chances",
+                {
+                    "score": program["admissions"]["2024"]["budget"]["average_score"]
+                    + 5,
+                    "score_basis": program["score_basis"],
+                    "candidates": [candidate, candidate | {"admission_basis": "bvi"}],
+                },
+            )
+            assert not ranked.is_error
+            assert [
+                item["status"] for item in ranked.structured_content["results"]
+            ] == ["ok", "bvi"]
+            assert ranked.structured_content["results"][0]["category"] == "надёжные"
+            assert {
+                "score",
+                "average_score",
+                "year",
+                "score_basis",
+                "delta",
+                "funding",
+                "caveats",
+            } <= set(ranked.structured_content["results"][0])
 
             for overrides in (
                 {"city": "Москва"},
@@ -658,20 +690,28 @@ def test_special_rights_mpei_minimum(score, status):
 
 
 @pytest.mark.parametrize(
-    ("difference", "category"),
-    [(10, "надёжные"), (9.99, "средние"), (0, "средние"), (-0.01, "амбициозные")],
+    ("basis", "difference", "category"),
+    [
+        ("entrance_exam_sum", 5, "надёжные"),
+        ("entrance_exam_sum", 4.9, "средние"),
+        ("entrance_exam_sum", -5, "амбициозные"),
+        ("entrance_exam_sum", -4.9, "средние"),
+        ("ege_per_subject", 0.5, "надёжные"),
+        ("ege_per_subject", 0.49, "средние"),
+        ("ege_per_subject", -0.5, "амбициозные"),
+        ("ege_per_subject", -0.49, "средние"),
+    ],
 )
-def test_rank_chances_boundaries(difference, category):
-    from app.mcp_server import rank_chances, read_catalog
+def test_rank_chances_boundaries(monkeypatch, basis, difference, category):
+    from app import mcp_server
 
-    program = next(
-        entry
-        for entry in read_catalog()
-        if entry["score_basis"] == "ege_per_subject"
-        and any("budget" in item for item in entry["admissions"].values())
-    )
-    year = max(year for year, item in program["admissions"].items() if "budget" in item)
-    average = program["admissions"][year]["budget"]["average_score"]
+    program = dict(mcp_server.read_catalog()[0])
+    program["score_basis"] = basis
+    program["admissions"] = {
+        "2025": {"budget": {"average_score": 70, "source": "источник-2025"}},
+        "2026": {"budget": {"average_score": 99, "source": "источник-2026"}},
+    }
+    monkeypatch.setattr(mcp_server, "read_catalog", lambda: [program])
     candidate = {
         "university": program["university"],
         "direction": program["direction"],
@@ -680,19 +720,116 @@ def test_rank_chances_boundaries(difference, category):
         "admission_status": "допущен",
         "comparison_confirmed": True,
     }
-    result = rank_chances(average + difference, "ege_per_subject", [candidate])
-    assert result["results"][0]["category"] == category
-    assert result["results"][0]["year"] == int(year)
-    assert (
-        result["results"][0]["source"]
-        == program["admissions"][year]["budget"]["source"]
-    )
+    result = mcp_server.rank_chances(70 + difference, basis, [candidate])
+    entry = result["results"][0]
+    assert entry["status"] == "ok" and entry["category"] == category
+    assert entry["year"] == 2025 and entry["source"] == "источник-2025"
+    assert entry["delta"] == pytest.approx(difference)
+    assert any("укрупнённой группе" in caveat for caveat in entry["caveats"])
     assert "не гарантия" in result["message"]
-    candidate["admission_basis"] = "bvi"
+
+
+def test_rank_chances_refusals_and_order(monkeypatch):
+    from app import mcp_server
+
+    program = dict(mcp_server.read_catalog()[0])
+    program["score_basis"] = "entrance_exam_sum"
+    programs = []
+    candidates = []
+    for index, average in enumerate((105, 97, 95, 99)):
+        direction = f"Направление {index}"
+        programs.append(
+            dict(
+                program,
+                direction=direction,
+                admissions={
+                    "2025": {"budget": {"average_score": average, "source": "источник"}}
+                },
+            )
+        )
+        candidates.append(
+            {
+                "university": program["university"],
+                "direction": direction,
+                "program": program["program"],
+                "funding": "budget",
+                "admission_status": "допущен",
+                "comparison_confirmed": True,
+            }
+        )
+    monkeypatch.setattr(mcp_server, "read_catalog", lambda: programs)
+    result = mcp_server.rank_chances(100, "entrance_exam_sum", candidates)
+    assert [item["delta"] for item in result["results"]] == [5, 3, 1, -5]
+    base = candidates[0]
     assert (
-        rank_chances(average, "ege_per_subject", [candidate])["results"][0]["category"]
-        is None
+        mcp_server.rank_chances(
+            100, "entrance_exam_sum", [base | {"admission_basis": "bvi"}]
+        )["results"][0]["status"]
+        == "bvi"
     )
+    bvi = mcp_server.rank_chances(None, None, [base | {"route": "bvi"}])["results"][0]
+    assert bvi["status"] == "bvi" and bvi["category"] is None
+    assert bvi["average_score"] is None and bvi["year"] is None
+    assert (
+        mcp_server.rank_chances(None, "entrance_exam_sum", [base])["results"][0][
+            "status"
+        ]
+        == "no_category"
+    )
+    assert (
+        mcp_server.rank_chances(100, "ege_per_subject", [base])["results"][0]["status"]
+        == "no_category"
+    )
+    assert (
+        mcp_server.rank_chances(
+            100, "entrance_exam_sum", [base | {"admission_status": "не подтверждено"}]
+        )["results"][0]["status"]
+        == "no_category"
+    )
+    assert (
+        mcp_server.rank_chances(
+            100, "entrance_exam_sum", [base | {"comparison_confirmed": False}]
+        )["results"][0]["status"]
+        == "no_category"
+    )
+    assert (
+        mcp_server.rank_chances(100, "entrance_exam_sum", [base], campaign=2025)[
+            "results"
+        ][0]["status"]
+        == "no_category"
+    )
+
+
+def test_rank_chances_rejects_mixed_scales(monkeypatch):
+    from app import mcp_server
+
+    program = dict(mcp_server.read_catalog()[0])
+    program["score_basis"] = "ege_per_subject"
+    program["admissions"] = {
+        "2025": {
+            "budget": {
+                "average_score": 70,
+                "source": "источник",
+                "score_basis": "ege_per_subject",
+            },
+            "paid": {
+                "average_score": 210,
+                "source": "источник",
+                "score_basis": "entrance_exam_sum",
+            },
+        }
+    }
+    monkeypatch.setattr(mcp_server, "read_catalog", lambda: [program])
+    candidate = {
+        "university": program["university"],
+        "direction": program["direction"],
+        "program": program["program"],
+        "funding": "budget",
+        "admission_status": "допущен",
+        "comparison_confirmed": True,
+    }
+    result = mcp_server.rank_chances(75, "ege_per_subject", [candidate])["results"][0]
+    assert result["status"] == "no_category" and "шкал" in result["reason"]
 
 
 def test_estimate_cost_marks_historical_price():

@@ -889,8 +889,8 @@ def estimate_cost(
 )
 @log_mcp_call
 def rank_chances(
-    score: float,
-    score_basis: Literal["ege_per_subject", "entrance_exam_sum"],
+    score: float | None,
+    score_basis: Literal["ege_per_subject", "entrance_exam_sum"] | None,
     candidates: list[dict],
     campaign: int = 2026,
 ) -> ChancesResult:
@@ -899,12 +899,20 @@ def rank_chances(
     results = []
     for candidate in candidates:
         result = {
+            "status": "no_category",
             "university": candidate["university"],
             "direction": candidate["direction"],
+            "program_code": candidate.get("program_code"),
             "program": candidate.get("program"),
             "funding": candidate["funding"],
+            "score": score,
+            "score_basis": score_basis,
+            "average_score": None,
+            "year": None,
+            "delta": None,
             "category": None,
             "reason": "сопоставимость не подтверждена",
+            "caveats": [],
         }
         name = normalize(candidate["university"])
         alias = next(
@@ -927,42 +935,80 @@ def rank_chances(
             and entry["direction"] == candidate["direction"]
             and entry["program"] == candidate.get("program")
         ]
-        if candidate.get("admission_basis") == "bvi":
+        if (
+            candidate.get("admission_basis") == "bvi"
+            or candidate.get("route") == "bvi"
+            or candidate.get("status") == "bvi"
+        ):
+            result["status"] = "bvi"
             result["reason"] = "БВИ не ранжируется по статистике"
+        elif score is None:
+            result["reason"] = "конкурсный балл не указан"
         elif candidate.get("admission_status") != "допущен":
             result["reason"] = "допуск не подтверждён"
         elif len(matches) != 1:
             result["reason"] = "запись каталога не определена однозначно"
+        elif candidate.get("program_code") and candidate["program_code"] != matches[
+            0
+        ].get("program_code"):
+            result["reason"] = "код программы не соответствует каталогу"
         elif matches[0]["score_basis"] != score_basis:
             result["reason"] = "шкалы баллов не совпадают"
         elif candidate.get("comparison_confirmed") is True:
             admissions = {
                 year: value
                 for year, value in matches[0]["admissions"].items()
-                if int(year) <= campaign
+                if int(year) < campaign
+                and candidate["funding"] in value
+                and value[candidate["funding"]].get("average_score") is not None
             }
             latest = latest_admissions(admissions, candidate["funding"])
             if latest:
                 year, funding_data = next(iter(latest.items()))
                 historical = funding_data[candidate["funding"]]
-                difference = score - historical["average_score"]
-                result.update(
-                    category="надёжные"
-                    if difference >= 10
-                    else "средние"
-                    if difference >= 0
-                    else "амбициозные",
-                    reason="сопоставимость подтверждена вызывающей стороной",
-                    year=int(year),
-                    average_score=historical["average_score"],
-                    difference=difference,
-                    source=historical["source"],
-                )
+                bases = {
+                    item.get("score_basis", matches[0]["score_basis"])
+                    for item in admissions[year].values()
+                }
+                if len(bases) != 1 or score_basis not in bases:
+                    result["reason"] = "шкалы баллов в наблюдениях за год не совпадают"
+                elif not historical.get("source"):
+                    result["reason"] = "источник среднего балла не подтверждён"
+                else:
+                    delta = score - historical["average_score"]
+                    threshold = 0.5 if score_basis == "ege_per_subject" else 5
+                    caveats = [
+                        "Сопоставимость группы и состава испытаний подтверждена вызывающей стороной"
+                    ]
+                    if matches[0]["granularity"] == "direction_group":
+                        caveats.append(
+                            "Средний балл относится к укрупнённой группе, не к отдельной программе"
+                        )
+                    result.update(
+                        status="ok",
+                        program_code=matches[0].get("program_code"),
+                        category="надёжные"
+                        if delta >= threshold
+                        else "амбициозные"
+                        if delta <= -threshold
+                        else "средние",
+                        reason="сопоставимость подтверждена вызывающей стороной",
+                        year=int(year),
+                        average_score=historical["average_score"],
+                        delta=delta,
+                        source=historical["source"],
+                        caveats=caveats,
+                    )
             else:
                 result["reason"] = "исторических данных по финансированию нет"
         results.append(result)
     order = {"надёжные": 0, "средние": 1, "амбициозные": 2, None: 3}
-    results.sort(key=lambda result: order[result["category"]])
+    results.sort(
+        key=lambda result: (
+            order[result["category"]],
+            -result["delta"] if result["delta"] is not None else 0,
+        )
+    )
     return {"results": results, "message": "ориентир по статистике, не гарантия"}
 
 
