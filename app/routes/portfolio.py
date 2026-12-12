@@ -6,6 +6,22 @@ from app.services import portfolio as portfolio_store
 
 portfolio_bp = Blueprint("portfolio", __name__)
 
+# стандартный перечень предметов ЕГЭ для выпадающего списка (без свободного ввода)
+EGE_SUBJECTS = (
+    "Математика (профиль)",
+    "Математика (базовая)",
+    "Русский язык",
+    "Физика",
+    "Химия",
+    "Информатика",
+    "Биология",
+    "История",
+    "Обществознание",
+    "Иностранный язык",
+    "География",
+    "Литература",
+)
+
 # пустой профиль по схеме portfolio v1 (SCHEMA.md, раздел 3)
 _EMPTY_PORTFOLIO = {
     "ege_scores": {},
@@ -27,7 +43,11 @@ def _confirmed(data):
 def portfolio():
     """Страница портфеля — сохранённый профиль или пустой по схеме."""
     saved = portfolio_store.read_portfolio()
-    return render_template("portfolio.html", portfolio=saved or _EMPTY_PORTFOLIO)
+    return render_template(
+        "portfolio.html",
+        portfolio=saved or _EMPTY_PORTFOLIO,
+        ege_subjects=EGE_SUBJECTS,
+    )
 
 
 @portfolio_bp.route("/portfolio", methods=["POST"])

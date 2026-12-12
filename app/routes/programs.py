@@ -46,6 +46,12 @@ def _option_to_card(option):
     university = option.get("university") or "Данных нет"
     ranking = option.get("ranking")
     text = option.get("conditions") or ""
+    # убираем служебные формулировки оркестратора — пользователю нужен понятный текст
+    text = text.replace("конфликт источников — обе ссылки сохранены; ", "")
+    text = text.replace("; условия проверит Юрист", "").replace(
+        "условия проверит Юрист", ""
+    )
+    text = text.strip().rstrip(";").strip()
     confirmation = option.get("confirmation")
 
     conditions = []
@@ -96,6 +102,16 @@ def programs():
     profile = portfolio_service.read_portfolio() or {}
     result = admission_routes("full_match", profile)
 
+    # профиль с фильтрами дал пусто — показываем все программы с понятной пометкой
+    filtered_note = ""
+    if profile and not result.get("options"):
+        result = admission_routes("full_match", {})
+        filtered_note = (
+            "По фильтрам из профиля (город и направление) совпадений не нашлось, "
+            "поэтому показаны все программы. Измените город и направление в профиле "
+            "и сохраните его, чтобы подбор стал точнее."
+        )
+
     # один вариант на программу и конкурс — без дублирующих карточек
     seen = set()
     options = []
@@ -110,11 +126,10 @@ def programs():
         seen.add(key)
         options.append(option)
     cards = _sort_cards([_option_to_card(option) for option in options])
-    notice = list(dict.fromkeys(result.get("notice") or []))
 
     return render_template(
         "programs.html",
         programs=cards,
         is_demo=False,
-        notice=notice,
+        filtered_note=filtered_note,
     )

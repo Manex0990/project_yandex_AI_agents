@@ -23,15 +23,10 @@
     </div>
 </div>
 
-{% if notice %}
-<details class="bento-card notice-card">
-    <summary class="notice-summary">Технические пометки подбора ({{ notice|length }})</summary>
-    <ul class="conditions-list">
-        {% for item in notice %}
-        <li>{{ item }}</li>
-        {% endfor %}
-    </ul>
-</details>
+{% if filtered_note %}
+<div class="bento-card">
+    <p class="empty">{{ filtered_note }}</p>
+</div>
 {% endif %}
 
 {% if programs %}

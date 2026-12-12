@@ -124,8 +124,14 @@
             <div id="ege-rows">
                 {% for subject, score in (portfolio.ege_scores or {}).items() %}
                 <div class="form-row" data-ege-row>
-                    <input type="text" class="ege-subject" value="{{ subject }}"
-                           placeholder="Предмет" aria-label="Предмет ЕГЭ">
+                    <select class="ege-subject" aria-label="Предмет ЕГЭ">
+                        {% for option in ege_subjects %}
+                        <option value="{{ option }}" {% if option == subject %}selected{% endif %}>{{ option }}</option>
+                        {% endfor %}
+                        {% if subject not in ege_subjects %}
+                        <option value="{{ subject }}" selected>{{ subject }}</option>
+                        {% endif %}
+                    </select>
                     <input type="number" class="ege-score" min="0" max="100" value="{{ score }}"
                            placeholder="Балл" aria-label="Балл ЕГЭ">
                     <button type="button" class="btn btn-sm btn-pill-outline remove-row"
@@ -156,11 +162,20 @@
             </label>
         </div>
 
-        <label class="form-field">
-            <span class="param-label">Индивидуальные достижения (по одному в строке)</span>
-            <textarea id="portfolio-achievements" rows="3"
-                      placeholder="аттестат с отличием">{{ (portfolio.individual_achievements or []) | join('\n') }}</textarea>
-        </label>
+        <div class="form-block">
+            <span class="param-label">Индивидуальные достижения</span>
+            <div id="achievement-rows">
+                {% for item in portfolio.individual_achievements or [] %}
+                <div class="form-row" data-achievement-row>
+                    <input type="text" class="achievement-text" value="{{ item }}"
+                           placeholder="Например: аттестат с отличием" aria-label="Индивидуальное достижение">
+                    <button type="button" class="btn btn-sm btn-pill-outline remove-row"
+                            aria-label="Удалить достижение">−</button>
+                </div>
+                {% endfor %}
+            </div>
+            <button type="button" class="btn btn-sm btn-pill-outline" id="add-achievement-row">+ Добавить достижение</button>
+        </div>
 
         <div class="form-block">
             <span class="param-label">Олимпиады</span>
@@ -182,4 +197,5 @@
 </div>
 
 <script id="portfolio-data" type="application/json">{{ portfolio | tojson }}</script>
+<script id="ege-subject-options" type="application/json">{{ ege_subjects | tojson }}</script>
 {% endblock %}

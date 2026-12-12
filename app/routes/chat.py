@@ -93,8 +93,9 @@ def chat_send():
     # Вызываем оркестратор
     try:
         from app.orchestrator import run_cycle
+        from app.services import portfolio as portfolio_store
 
-        result = run_cycle(message)
+        result = run_cycle(message, portfolio=portfolio_store.read_portfolio())
         stop = result.get("stop_reason", "")
         reply = result.get("reply") or ""
         if not reply:

@@ -279,7 +279,7 @@ def test_chat_send_calls_orchestrator(client):
         "total_tokens": 1234,
     }
 
-    def mock_run_cycle(request_text):
+    def mock_run_cycle(request_text, portfolio=None):
         return mock_result
 
     orchestrator = sys.modules.get("app.orchestrator")
@@ -301,7 +301,7 @@ def test_chat_send_handles_orchestrator_error(client):
     """POST /chat/send возвращает понятное сообщение при сбое оркестратора."""
     import sys
 
-    def mock_run_cycle_fail(request_text):
+    def mock_run_cycle_fail(request_text, portfolio=None):
         raise RuntimeError("API недоступен")
 
     orchestrator = sys.modules.get("app.orchestrator")
@@ -473,9 +473,11 @@ def test_portfolio_page_has_input_form(client):
     assert 'id="portfolio-city"' in html
     assert 'id="portfolio-direction"' in html
     assert 'id="portfolio-budget"' in html
-    assert 'id="portfolio-achievements"' in html
+    assert 'id="achievement-rows"' in html
+    assert 'id="add-achievement-row"' in html
     assert 'id="add-ege-row"' in html
     assert 'id="add-olympiad-row"' in html
+    assert 'id="ege-subject-options"' in html
 
 
 def test_chat_dialog_named_from_first_message(client):

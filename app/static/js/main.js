@@ -157,13 +157,31 @@ document.addEventListener("DOMContentLoaded", () => {
         return btn;
     }
 
+    function egeSubjectOptions() {
+        const node = document.getElementById("ege-subject-options");
+        if (!node) return [];
+        try {
+            const options = JSON.parse(node.textContent || "[]");
+            return Array.isArray(options) ? options : [];
+        } catch (_err) {
+            return [];
+        }
+    }
+
     function makeEgeRow() {
         const row = document.createElement("div");
         row.className = "form-row";
         row.dataset.egeRow = "";
-        row.appendChild(
-            createInput("ege-subject", "Предмет", "text", { "aria-label": "Предмет ЕГЭ" })
-        );
+        const select = document.createElement("select");
+        select.className = "ege-subject";
+        select.setAttribute("aria-label", "Предмет ЕГЭ");
+        egeSubjectOptions().forEach((option) => {
+            const opt = document.createElement("option");
+            opt.value = option;
+            opt.textContent = option;
+            select.appendChild(opt);
+        });
+        row.appendChild(select);
         row.appendChild(
             createInput("ege-score", "Балл", "number", {
                 min: "0",
@@ -172,6 +190,19 @@ document.addEventListener("DOMContentLoaded", () => {
             })
         );
         row.appendChild(createRemoveButton("Удалить предмет"));
+        return row;
+    }
+
+    function makeAchievementRow() {
+        const row = document.createElement("div");
+        row.className = "form-row";
+        row.dataset.achievementRow = "";
+        row.appendChild(
+            createInput("achievement-text", "Например: аттестат с отличием", "text", {
+                "aria-label": "Индивидуальное достижение",
+            })
+        );
+        row.appendChild(createRemoveButton("Удалить достижение"));
         return row;
     }
 
@@ -206,11 +237,12 @@ document.addEventListener("DOMContentLoaded", () => {
             if (Number.isNaN(score)) return;
             ege[subject] = Math.max(0, Math.min(100, score));
         });
-        const achievementsEl = document.getElementById("portfolio-achievements");
-        const achievements = (achievementsEl ? achievementsEl.value : "")
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean);
+        const achievements = [];
+        document.querySelectorAll("[data-achievement-row]").forEach((row) => {
+            const textEl = row.querySelector(".achievement-text");
+            const text = (textEl ? textEl.value : "").trim();
+            if (text) achievements.push(text);
+        });
         const olympiads = [];
         document.querySelectorAll("[data-olympiad-row]").forEach((row) => {
             const nameEl = row.querySelector(".olympiad-name");
@@ -247,6 +279,13 @@ document.addEventListener("DOMContentLoaded", () => {
             if (rows) rows.appendChild(makeOlympiadRow());
         });
     }
+    const addAchievementRowBtn = document.getElementById("add-achievement-row");
+    if (addAchievementRowBtn) {
+        addAchievementRowBtn.addEventListener("click", () => {
+            const rows = document.getElementById("achievement-rows");
+            if (rows) rows.appendChild(makeAchievementRow());
+        });
+    }
     document.querySelectorAll(".remove-row").forEach((btn) => {
         btn.addEventListener("click", () => {
             const row = btn.closest(".form-row");
@@ -264,6 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (result.status === 0) return;
             if (result.ok) {
                 setPortfolioStatus("Портфель сохранён.");
+                window.location.reload();
             } else {
                 setPortfolioStatus(
                     result.data.error || `Не удалось сохранить (${result.status}).`,
