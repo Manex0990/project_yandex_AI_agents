@@ -436,7 +436,7 @@ def find_programs(
                     admissions=admissions,
                     ege_match=ege_match,
                     display_name=program["program"] or f"Группа направлений: {program['direction']}",
-                    latest_tuition=cost_base(program, campaign),
+                    latest_tuition=search_tuition(program, campaign),
                     passing_scores=passing_scores_for(program, funding),
                 )
             )
@@ -1112,6 +1112,30 @@ def fee_records(university, program_code, program):
     return rows
 
 
+def search_tuition(program, campaign):
+    code = program.get("program_code")
+    name = program.get("program")
+    if code and name:
+        fees = [
+            fee for fee in fee_records(program["university"], code, name)
+            if fee["year"] <= campaign
+        ]
+        if fees:
+            year = max(fee["year"] for fee in fees)
+            latest = [fee for fee in fees if fee["year"] == year]
+            if len({fee["amount_rub_per_year"] for fee in latest}) != 1:
+                return None
+            fee = latest[0]
+            return {
+                "year": year,
+                "amount_rub_per_year": fee["amount_rub_per_year"],
+                "source": fee["source"]["url"],
+                "granularity": "program",
+                "basis": "current" if year == campaign else "historical",
+            }
+    return cost_base(program, campaign)
+
+
 @server.tool(
     structured_output=True,
     description=(
@@ -1152,7 +1176,10 @@ def estimate_cost(
     if not alias:
         result["reason"] = "вуз не найден в каталоге"
         return result
-    fees = fee_records(alias["university"], program_code, program)
+    fees = [
+        fee for fee in fee_records(alias["university"], program_code, program)
+        if fee["year"] <= campaign
+    ]
     if len(fees) > 1 and len({fee["amount_rub_per_year"] for fee in fees}) == 1:
         fees = fees[:1]
     if len(fees) > 1:

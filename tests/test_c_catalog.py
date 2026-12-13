@@ -896,6 +896,17 @@ def test_find_programs_returns_passing_scores():
     assert all(group["competition"] != "Платные места" for group in groups)
 
 
+def test_find_programs_returns_current_program_tuition():
+    from app.mcp_server import find_programs
+
+    result = find_programs(city="Санкт-Петербург", direction="Археология", funding="paid")
+    program = next(item for item in result["programs"] if item["program"] == "Археология")
+    assert program["latest_tuition"]["amount_rub_per_year"] == 342200
+    assert program["latest_tuition"]["year"] == 2026
+    assert program["latest_tuition"]["basis"] == "current"
+    assert program["latest_tuition"]["source"]
+
+
 def test_find_programs_uses_2026_rules_when_catalog_has_no_sets():
     from app.mcp_server import find_programs
 
