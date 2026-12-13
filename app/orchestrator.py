@@ -3,13 +3,17 @@
 import asyncio
 import json
 import os
+import queue
 import re
 import sys
+import threading
 from pathlib import Path
 
 from app import config
 from app.providers import yandex
 from app.services import sanitizer, scanner
+
+AGENT_NAMES = {"searcher.md": "Подборщик", "layer.md": "Юрист"}
 
 # обязательная секция для каждого типа файла обмена (раздел 2 SCHEMA.md)
 KIND_SECTION = {
@@ -177,6 +181,122 @@ def _calc_score(university, ege_scores, achievements=None, year=2026, funding="b
     return _calc_score_batch([job])[0]
 
 
+def _applicant_score(ege_scores, score_basis):
+    """Показатель абитуриента под шкалу программы (DATASETS §4).
+
+    entrance_exam_sum — сумма баллов (пилот СПбГУ); ege_per_subject —
+    средний балл по сданным предметам: групповой средний сравнивается со
+    средним абитуриента, прямое сравнение группы с суммой запрещено.
+    """
+    values = list(ege_scores.values())
+    if not values:
+        return None
+    if score_basis == "entrance_exam_sum":
+        return sum(values)
+    return sum(values) / len(values)
+
+
+def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
+    """Категории шансов серией MCP (rank_chances, B2.4): вызов на шкалу.
+
+    programs — записи каталога (со score_basis); сопоставимость шкалы,
+    группы и финансирования подтверждает вызывающая сторона
+    (comparison_confirmed) после сверки score_basis записи и показателя
+    абитуриента по DATASETS §4 — инструмент дополнительно проверяет допуск,
+    источник и год. Возвращает (словарь по ключу вуз+программа+направление,
+    число вызовов MCP); сбой даёт reason, а не исключение.
+    """
+    by_basis = {}
+    for program in programs:
+        basis = program.get("score_basis")
+        if basis in ("ege_per_subject", "entrance_exam_sum"):
+            by_basis.setdefault(basis, []).append(program)
+    items = []
+    for basis, group in by_basis.items():
+        score = _applicant_score(ege_scores, basis)
+        if score is None:
+            continue
+        candidates = [
+            {
+                "university": program.get("university"),
+                "direction": program.get("direction"),
+                "program": program.get("program"),
+                "program_code": program.get("program_code"),
+                "funding": funding,
+                "admission_status": "допущен",
+                "comparison_confirmed": True,
+            }
+            for program in group
+        ]
+        items.append(
+            (
+                basis,
+                {
+                    "score": score,
+                    "score_basis": basis,
+                    "candidates": candidates,
+                    "campaign": campaign,
+                },
+            )
+        )
+    if not items:
+        return {}, 0
+
+    def empty_ranking(candidate):
+        return {
+            "category": None,
+            "status": "no_category",
+            "university": candidate.get("university"),
+            "program": candidate.get("program"),
+            "direction": candidate.get("direction"),
+            "reason": "сопоставимость не подтверждена",
+        }
+
+    ranking = {}
+    calls_used = 0
+    try:
+        answers = _mcp_calls(
+            [("rank_chances", arguments) for _, arguments in items]
+        )
+        calls_used = len(items)
+    except Exception as error:  # noqa: BLE001 — сбой ранжирования деградирует в отсутствие категории
+        reason = f"сбой rank_chances: {error}"
+        for _, arguments in items:
+            for candidate in arguments["candidates"]:
+                entry = empty_ranking(candidate)
+                entry["reason"] = reason
+                ranking[
+                    (entry["university"], entry["program"], entry["direction"])
+                ] = entry
+        return ranking, 0
+    for (basis, arguments), answer in zip(items, answers):
+        if "__error__" in answer:
+            for candidate in arguments["candidates"]:
+                entry = empty_ranking(candidate)
+                entry["reason"] = f"сбой rank_chances: {answer['__error__']}"
+                ranking[
+                    (entry["university"], entry["program"], entry["direction"])
+                ] = entry
+            continue
+        for result in answer.get("results", []):
+            key = (
+                result.get("university"),
+                result.get("program"),
+                result.get("direction"),
+            )
+            ranking[key] = {
+                "category": result.get("category"),
+                "status": result.get("status"),
+                "reason": result.get("reason"),
+                "average_score": result.get("average_score"),
+                "year": result.get("year"),
+                "delta": result.get("delta"),
+                "source": result.get("source"),
+                "caveats": result.get("caveats"),
+            }
+    return ranking, calls_used
+
+
 def _unknown_score(job, message):
     """Неопределённый результат расчёта: сбой инструмента не выдумывает баллы."""
     return {
@@ -276,7 +396,12 @@ def _corpus_block(programs, year=2026):
 
 
 def _portfolio_filters(portfolio_text):
-    """Предметы ЕГЭ, бюджет, город и направление из портфеля — фильтры find_programs."""
+    """Предметы ЕГЭ, бюджет, город и направление из портфеля — фильтры find_programs.
+
+    Предметы канонизируются под каталог: лейбл формы «Математика (профиль)»
+    превращается в «Математика» — ege_subject_key на MCP-сервере доводит его
+    до «математика (профильная)»; без этого фильтр отсекает весь каталог.
+    """
     try:
         portfolio = json.loads(portfolio_text)
     except json.JSONDecodeError:
@@ -285,7 +410,9 @@ def _portfolio_filters(portfolio_text):
         return {}
     filters = {}
     if isinstance(portfolio.get("ege_scores"), dict):
-        filters["subjects"] = list(portfolio["ege_scores"])
+        filters["subjects"] = [
+            subject.replace(" (профиль)", "") for subject in portfolio["ege_scores"]
+        ]
     for key in ("budget", "city", "direction"):
         if key in portfolio:
             filters[key] = portfolio[key]
@@ -298,11 +425,67 @@ def _tool_data_block(portfolio_text):
     find_programs вызывается до цикла (ТЗ 3-1); найденные программы идут
     в ЧАНКИ КОРПУСА Юриста. calc_score и rank_chances вызываются в маршрутах
     намерений (admission_routes, ТЗ 3-6).
+
+    Предметный фильтр учитывает только записи каталога с подтверждёнными
+    наборами ЕГЭ (D-26); если для города/направления таких записей нет —
+    фильтр снимается с пометкой (D-38), наборы предметов проверит Юрист
+    по чанкам корпуса. Полная пустота при фильтрах — факт о фильтрах
+    в ДАННЫХ, чтобы Подборщик объяснил пользователю причину.
     """
     filters = _portfolio_filters(portfolio_text)
     answer = _find_programs(**filters)
     programs = answer.get("programs", []) if isinstance(answer, dict) else []
-    return f"find_programs → {answer}", programs
+    notes = []
+    ranks = {}
+    if isinstance(answer, dict) and filters and answer.get("total") == 0:
+        if filters.get("subjects"):
+            retry = {key: value for key, value in filters.items() if key != "subjects"}
+            answer = _find_programs(**retry)
+            programs = answer.get("programs", []) if isinstance(answer, dict) else []
+            notes.append(
+                "предметный фильтр снят: подтверждённые наборы ЕГЭ для этого "
+                "города/направления в каталоге отсутствуют; наборы предметов "
+                "проверит Юрист по чанкам корпуса"
+            )
+        if isinstance(answer, dict) and answer.get("total") == 0:
+            notes.append(
+                "совпадений 0 при фильтрах портфеля — "
+                f"город «{filters.get('city') or 'не задан'}», "
+                f"направление «{filters.get('direction') or 'не задано'}». "
+                "Город в каталоге пишется целиком (например, «Санкт-Петербург», "
+                "«Москва»), направление — часть названия направления."
+            )
+    block = f"find_programs → {answer}"
+    if notes:
+        block += "\n\nКомментарий оркестратора: " + "; ".join(notes) + "."
+    try:
+        portfolio = json.loads(portfolio_text)
+    except json.JSONDecodeError:
+        portfolio = {}
+    ege_scores = portfolio.get("ege_scores") if isinstance(portfolio, dict) else None
+    if isinstance(answer, dict) and programs:
+        if isinstance(ege_scores, dict) and ege_scores:
+            campaign = 2026
+            campaign_match = re.search(r"20\d{2}", portfolio_text)
+            if campaign_match:
+                campaign = int(campaign_match.group(0))
+            funding = "paid" if portfolio.get("budget") is False else "budget"
+            ranks, _ = _rank_chances_batch(programs, ege_scores, campaign, funding)
+            if ranks:
+                block += "\n\nrank_chances → " + json.dumps(
+                    list(ranks.values()), ensure_ascii=False
+                )
+            else:
+                block += (
+                    "\n\nrank_chances → категории не определены "
+                    "(нет сопоставимых исторических данных по программам)"
+                )
+        else:
+            block += (
+                "\n\nrank_chances → баллы ЕГЭ не заданы — "
+                "категории шансов не определяются"
+            )
+    return block, programs, ranks
 
 
 def _strip_fences(text):
@@ -316,19 +499,19 @@ def _strip_fences(text):
 
 
 def _write_exchange(kind, round_no, body):
-    """Собирает файл обмена, проверяет валидатором и пишет; возвращает (текст, ошибки).
-
-    Если модель вернула готовый файл (начинается с kind:) — используется он,
-    иначе шапка kind/round добавляется оркестратором.
-    """
-    body = _strip_fences(body.strip())
-    if body.startswith("kind:"):
-        text = body + "\n"
-    else:
-        text = f"kind: {kind}\nround: {round_no}\n\n{body}\n"
-    declared = re.search(r"^round: (\d+)", text, re.MULTILINE)
-    if declared and int(declared.group(1)) != round_no:
-        return text, [f"round: указан {declared.group(1)}, ожидается {round_no}"]
+    """Собирает файл обмена из ответа модели (GLM 5.4 пишет размышления и
+    подразделы до секции, D-41): шапку kind/round ставит оркестратор, из
+    ответа берётся требуемая секция («## СПИСОК» / «## ЗАМЕЧАНИЯ»), блоки
+    размышлений <think>…</think> вырезаются, markdown-забор срезается.
+    Валидатор проверяет итог; при ошибках текст возвращается с errors
+    (контролируемая деградация, не падение)."""
+    text = _strip_fences(body.strip())
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    target = KIND_SECTION[kind]
+    index = text.find(target)
+    if index != -1:
+        text = text[index:]
+    text = f"kind: {kind}\nround: {round_no}\n\n{text}\n"
     errors = validate_exchange(text)
     if errors:
         return text, errors
@@ -343,7 +526,23 @@ def _ask(role_file, data_block):
     return text, tokens
 
 
-def run_cycle(request_text, portfolio_text="", portfolio=None):
+def _ask_role(role_file, data_block, emit=None, status=""):
+    """Ответ роли: обычный вызов или стрим с событиями в emit (живой веб, D-38)."""
+    if emit is None:
+        return _ask(role_file, data_block)
+    agent = AGENT_NAMES[role_file]
+    emit({"event": "status", "agent": agent, "text": status})
+    stats = {}
+    parts = []
+    for delta in yandex.ask_role_stream(role_file, data_block, stats):
+        parts.append(delta)
+        emit({"event": "delta", "agent": agent, "text": delta})
+    tokens = stats.get("tokens", 0)
+    print(f"[оркестратор] {role_file}: {tokens} токенов (стрим)")
+    return "".join(parts), tokens
+
+
+def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
     """Цикл «Подборщик → programs.md → Юрист → remarks.md → пересборка» (D-09).
 
     Максимум MAX_ROUNDS раундов, лимит вызовов на агента — MAX_STEPS,
@@ -351,7 +550,8 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
     ответ — контролируемое завершение с пометкой, а не падение прогона.
     Возвращает: rounds_used, stop_reason, total_tokens и стык с вебом (ТЗ 3-1):
     reply — пересобранный список программ (programs.md), sources — цитаты
-    Юриста «вуз → документ → страница» из замечаний.
+    Юриста «вуз → документ → страница» из замечаний. emit=None — обычный
+    режим; с emit — события стрима статуса и дельт агентов.
     """
     if portfolio is not None:
         portfolio_text = json.dumps(portfolio, ensure_ascii=False)
@@ -364,7 +564,7 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             "stop_reason": f"invalid_request: {'; '.join(errors)}",
             "total_tokens": 0,
         }
-    tool_block, found_programs = _tool_data_block(portfolio_text)
+    tool_block, found_programs, ranks = _tool_data_block(portfolio_text)
     campaign_year = 2026
     declared = re.search(r"20\d{2}", portfolio_text)
     if declared:
@@ -391,10 +591,31 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             f"ОТВЕТЫ ИНСТРУМЕНТОВ:\n{tool_block}\n\n"
             f"ЗАМЕЧАНИЯ ЮРИСТА (прошлый раунд):\n{remarks_block}\n"
         )
-        answer, tokens = _ask("searcher.md", searcher_data)
+        answer, tokens = _ask_role(
+            "searcher.md",
+            searcher_data,
+            emit=emit,
+            status=(
+                "пересобирает список по замечаниям Юриста…"
+                if round_no > 1
+                else "подбирает программы через MCP-каталог…"
+            ),
+        )
         total_tokens += tokens
         steps["searcher.md"] += 1
         programs_text, errors = _write_exchange("programs", round_no, answer)
+        if errors and any("нет секции" in item for item in errors):
+            # GLM 5.4 иногда отдаёт пустой контент, израсходовав лимит на
+            # размышления: повторный вызов вместо заглушки пользователю
+            answer, tokens = _ask_role(
+                "searcher.md",
+                searcher_data,
+                emit=emit,
+                status="повторяет сборку списка…",
+            )
+            total_tokens += tokens
+            steps["searcher.md"] += 1
+            programs_text, errors = _write_exchange("programs", round_no, answer)
         if errors:
             return {
                 "rounds_used": round_no,
@@ -410,7 +631,12 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             f"СПИСОК ПРОГРАММ (programs.md):\n{programs_text}\n\n"
             f"ЧАНКИ КОРПУСА:\n{corpus_block}\n"
         )
-        answer, tokens = _ask("layer.md", layer_data)
+        answer, tokens = _ask_role(
+            "layer.md",
+            layer_data,
+            emit=emit,
+            status="проверяет условия по чанкам корпуса…",
+        )
         total_tokens += tokens
         steps["layer.md"] += 1
         remarks_text, errors = _write_exchange("remarks", round_no, answer)
@@ -433,7 +659,146 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
         "total_tokens": total_tokens,
         "reply": programs_text,
         "sources": citations[:5],
+        "ranking": ranks,
+        "also_considered": _also_considered_rows(programs_text, ranks),
     }
+
+
+def _also_considered_rows(programs_text, ranks, limit=4):
+    """Строки «Можете также рассмотреть» из rank_chances (D-42), если модель
+    не добавила секцию сама: программы выдачи с самым низким средним баллом
+    зачисленных — куда поступить проще."""
+    if "ТАКЖЕ РАССМОТРИТЕ" in programs_text or not ranks:
+        return None
+    scored = []
+    for (university, program, direction), entry in ranks.items():
+        score = entry.get("average_score")
+        name = program or direction or ""
+        if isinstance(score, (int, float)) and name:
+            scored.append((score, name, university, entry))
+    if len(scored) < 2:
+        return None
+    scored.sort(key=lambda item: item[0])
+    rows = []
+    for score, name, university, entry in scored[:limit]:
+        year_note = f" (зачислены {entry['year']} г.)" if entry.get("year") else ""
+        rows.append(
+            [
+                name,
+                university,
+                f"{score:g}{year_note}",
+                entry.get("ranking") or "категория не определена",
+            ]
+        )
+    return rows
+
+
+def run_cycle(request_text, portfolio_text="", portfolio=None):
+    """Обычный (нестриминговый) запуск цикла; результат — словарь итогов."""
+    return _run_cycle(request_text, portfolio_text, portfolio)
+
+
+def run_cycle_stream(request_text, portfolio_text="", portfolio=None):
+    """Тот же цикл для веба: yield событий для SSE-стрима процесса (ТЗ 3-1).
+
+    События: status (агент начал работу), delta (дельта текста агента),
+    final (итог — те же ключи, что возвращает run_cycle), error (сбой цикла).
+    """
+    events: queue.Queue = queue.Queue()
+
+    def worker():
+        try:
+            result = _run_cycle(
+                request_text, portfolio_text, portfolio, emit=events.put
+            )
+            events.put({"event": "final", **result})
+        except Exception as error:  # noqa: BLE001 — сбой цикла превращается в событие, не разрыв SSE
+            events.put({"event": "error", "text": str(error)})
+        events.put(None)
+
+    worker_thread = threading.Thread(target=worker, daemon=True)
+    worker_thread.start()
+    while True:
+        event = events.get()
+        if event is None:
+            return
+        yield event
+
+
+def _parse_program_rows(reply_text, section="СПИСОК"):
+    """Секция «## СПИСОК» → колонки и строки таблицы для чата (SCHEMA §2, D-40).
+
+    section — заголовок секции (D-42: «ТАКЖЕ РАССМОТРИТЕ» парсится так же).
+    Если первой строкой секции была шапка колонок через «|», названия
+    колонок берутся из неё (модель подбирает их под смысл вопроса);
+    иначе — базовые «Программа, Вуз, Балл, Шанс» с разбором строки
+    «название, вуз, балл, шанс» (префиксы «шанс:/категория:» поддержаны).
+    """
+    found = re.search(rf"## {section}\s*\n(.*?)(?:\n\s*\n|\Z)", reply_text, re.DOTALL)
+    if found is None:
+        return None, []
+    lines = [
+        line.strip()
+        for line in found.group(1).splitlines()
+        if line.strip() and not line.lower().startswith(("ориентир", "условия"))
+    ]
+    columns = None
+    if lines and "|" in lines[0]:
+        columns = [
+            column.strip(" «»\"")
+            for column in lines[0].strip("|").split("|")
+            if column.strip()
+        ]
+        lines = lines[1:]
+    rows = []
+    for line in lines:
+        line = re.sub(r"^\d+[.)]\s*", "", line).strip()
+        if not line:
+            continue
+        if columns is None:
+            chance = ""
+            chance_match = re.search(
+                r"(категория шанса\s*:?\s*[^,;\n]+"
+                r"|категория\s*:\s*[^,;\n]+"
+                r"|шанс[а-я]*\s*:?\s*[^,;\n]+)",
+                line,
+                re.IGNORECASE,
+            )
+            if chance_match:
+                chance = re.sub(
+                    r"^(категория шанса|категория|шанс[а-я]*)\s*:?\s*",
+                    "",
+                    chance_match.group(1).strip(),
+                    flags=re.IGNORECASE,
+                )
+                line = line[: chance_match.start()].strip().rstrip(",;")
+            parts = [
+                part.strip(' «»"')
+                for part in re.split(r"\s*[—–|]\s*|\s*,\s*", line)
+                if part.strip(' «»"')
+            ]
+            if len(parts) >= 3 and not chance:
+                chance = parts.pop()
+            score = ""
+            for index, part in enumerate(parts):
+                number = re.fullmatch(r"(?:балл[а-я]*\s*)?(\d{1,3}(?:\.\d+)?)", part)
+                if number:
+                    raw = number.group(1)
+                    score = raw
+                    parts.pop(index)
+                    break
+            values = [
+                parts[0] if parts else line,
+                parts[1] if len(parts) > 1 else "",
+                score,
+                chance,
+            ]
+        else:
+            values = [value.strip(" «»\"") for value in line.strip("|").split("|")]
+            values += [""] * (len(columns) - len(values))
+            values = values[: len(columns)]
+        rows.append(values)
+    return columns, rows
 
 
 def validate_admission_options(options):
@@ -624,9 +989,6 @@ def admission_routes(intent, profile, universities=None):
             )
 
     if intent == "full_match":
-        notices.append(
-            "rank_chances ещё не реализован — ранжирование подключается позже"
-        )
         preferences = [
             item.lower() for item in profile.get("funding_preferences") or ()
         ]
@@ -647,6 +1009,21 @@ def admission_routes(intent, profile, universities=None):
         ]
         scores = list(_calc_score_batch(jobs))
         calls.extend(["calc_score"] * len(kept))
+        campaign = 2026
+        campaign_match = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
+        if campaign_match:
+            campaign = int(campaign_match.group(0))
+        ranks, rank_calls = _rank_chances_batch(
+            [
+                program
+                for program, score in zip(kept, scores)
+                if score.get("status") == "ok"
+            ],
+            ege_scores,
+            campaign,
+            "budget",
+        )
+        calls.extend(["rank_chances"] * rank_calls)
         for program, score in zip(kept, scores):
             key = (
                 program.get("university"),
@@ -655,6 +1032,15 @@ def admission_routes(intent, profile, universities=None):
             )
             conflicted = key in conflicts
             sources = program.get("sources") or [program.get("source")]
+            rank = ranks.get(key)
+            ranking = None
+            if rank and rank.get("status") == "ok":
+                ranking = rank.get("category")
+            elif rank and rank.get("status") != "ok":
+                notices.append(
+                    f"rank_chances ({program.get('university')} "
+                    f"«{program.get('direction')}»): {rank.get('reason')}"
+                )
             prefix = ""
             state = "conditional"
             if conflicted:
@@ -686,6 +1072,7 @@ def admission_routes(intent, profile, universities=None):
                         "total": score.get("total_score"),
                         "breakdown": score.get("breakdown"),
                     },
+                    ranking=ranking,
                 )
             )
             quota_conditions = (

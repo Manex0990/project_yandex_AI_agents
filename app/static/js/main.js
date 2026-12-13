@@ -641,6 +641,45 @@ document.addEventListener("DOMContentLoaded", () => {
 
     loadSessions();
 
+    function buildProgramsTable(programTable) {
+        const columns = programTable.columns || [
+            "Программа",
+            "Вуз",
+            "Балл",
+            "Шанс",
+        ];
+        const rows = programTable.rows || [];
+        const table = document.createElement("table");
+        table.className = "chat-programs";
+        const headRow = table.createTHead().insertRow();
+        columns.forEach((title) => {
+            const th = document.createElement("th");
+            th.textContent = title;
+            headRow.appendChild(th);
+        });
+        const body = table.createTBody();
+        rows.forEach((row) => {
+            const tr = body.insertRow();
+            row.forEach((value) => {
+                const td = tr.insertCell();
+                td.textContent = value === "" || value === null || value === undefined ? "—" : value;
+            });
+        });
+        return table;
+    }
+
+    function buildReplySource(rawReply) {
+        const box = document.createElement("details");
+        box.className = "reply-source";
+        const summary = document.createElement("summary");
+        summary.textContent = "Полный ответ модели (файл обмена)";
+        const pre = document.createElement("pre");
+        pre.textContent = rawReply;
+        box.appendChild(summary);
+        box.appendChild(pre);
+        return box;
+    }
+
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
@@ -654,7 +693,103 @@ document.addEventListener("DOMContentLoaded", () => {
         if (sendBtn) {
             sendBtn.disabled = true;
         }
-        const typingNode = appendMessage("assistant", "Ассистент печатает...", "typing");
+        const processDetails = document.createElement("details");
+        processDetails.className = "process-card";
+        processDetails.open = true;
+        const processSummary = document.createElement("summary");
+        processSummary.className = "process-head";
+        processSummary.textContent = "Процесс подбора…";
+        const processLog = document.createElement("div");
+        processLog.className = "process-log";
+        processDetails.appendChild(processSummary);
+        processDetails.appendChild(processLog);
+        messagesDiv.appendChild(processDetails);
+
+        let activeStreamEl = null;
+        let activeAgent = "";
+        let finalData = null;
+        let lastError = null;
+
+        function finalizeAssistant(errorMessage) {
+            processSummary.textContent = errorMessage
+                ? "Процесс прерван с ошибкой"
+                : "Процесс подбора (завершён)";
+            processDetails.open = false;
+            if (errorMessage) {
+                appendMessage("assistant", errorMessage, "error");
+                return;
+            }
+            const sources = Array.isArray(finalData?.sources) ? finalData.sources : [];
+            const programTable = finalData?.programs || {};
+            const programRows = Array.isArray(programTable.rows) ? programTable.rows : [];
+            const resultNode = appendMessage(
+                "assistant",
+                finalData?.reply || "Данных нет",
+                "",
+                sources
+            );
+            if (programRows.length > 0) {
+                resultNode.querySelector("p").textContent = "Подобранные программы:";
+                resultNode.insertBefore(
+                    buildProgramsTable(programTable),
+                    resultNode.querySelector(".message-sources")
+                );
+                resultNode.appendChild(buildReplySource(finalData.reply));
+            }
+            const alsoTable = finalData?.also_considered;
+            const alsoRows = Array.isArray(alsoTable?.rows) ? alsoTable.rows : [];
+            if (alsoRows.length > 0) {
+                const alsoLead = document.createElement("p");
+                alsoLead.textContent = "Можете также рассмотреть:";
+                resultNode.insertBefore(alsoLead, resultNode.querySelector(".message-sources"));
+                resultNode.insertBefore(
+                    buildProgramsTable(alsoTable),
+                    resultNode.querySelector(".message-sources")
+                );
+            }
+            renderSidebarSources(sources);
+        }
+
+        function handleStreamEvent(event) {
+            if (event.event === "session") {
+                if (sessionInput && !currentSessionId && event.session_id) {
+                    sessionInput.value = event.session_id;
+                    updateClearButton();
+                }
+                return;
+            }
+            if (event.event === "status") {
+                const step = document.createElement("div");
+                step.className = "process-step";
+                step.textContent = `${event.agent}: ${event.text}`;
+                processLog.appendChild(step);
+                activeAgent = event.agent;
+                activeStreamEl = document.createElement("div");
+                activeStreamEl.className = "process-stream";
+                processLog.appendChild(activeStreamEl);
+                processLog.scrollTop = processLog.scrollHeight;
+                return;
+            }
+            if (event.event === "delta") {
+                if (activeStreamEl && event.agent === activeAgent) {
+                    activeStreamEl.textContent += event.text;
+                    processLog.scrollTop = processLog.scrollHeight;
+                }
+                return;
+            }
+            if (event.event === "error") {
+                lastError = event.text;
+                const step = document.createElement("div");
+                step.className = "process-step process-error";
+                step.textContent = `Ошибка: ${event.text}`;
+                processLog.appendChild(step);
+                return;
+            }
+            if (event.event === "final") {
+                finalData = event;
+            }
+        }
+
         try {
             const response = await fetch("/chat/send", {
                 method: "POST",
@@ -662,50 +797,83 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({
                     message: message,
                     session_id: currentSessionId || null,
+                    stream: true,
                 }),
             });
 
-            let data = {};
             const contentType = response.headers.get("content-type") || "";
-            if (contentType.includes("application/json")) {
-                data = await response.json();
-            }
-
-            typingNode.remove();
-
-            if (!response.ok) {
-                appendMessage("assistant", data.error || `Ошибка сервера (${response.status})`, "error");
+            if (!contentType.includes("text/event-stream")) {
+                // Сервер ответил обычным JSON (старый процесс или ошибка валидации) —
+                // рендерим ответ без стрима, чтобы чат работал в любом случае.
+                const data = contentType.includes("application/json")
+                    ? await response.json()
+                    : {};
+                if (!response.ok) {
+                    appendMessage("assistant", data.error || `Ошибка сервера (${response.status})`, "error");
+                    return;
+                }
+                const sources = Array.isArray(data.sources) ? data.sources : [];
+                const programs = Array.isArray(data.programs) ? data.programs : [];
+                const resultNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);
+                if (programs.length > 0) {
+                    resultNode.querySelector("p").textContent = "Подобранные программы:";
+                    resultNode.insertBefore(
+                        buildProgramsTable(programs),
+                        resultNode.querySelector(".message-sources")
+                    );
+                    resultNode.appendChild(buildReplySource(data.reply));
+                }
+                renderSidebarSources(sources);
+                loadSessions();
                 return;
             }
-            if (sessionInput && !currentSessionId && data.session_id) {
-                sessionInput.value = data.session_id;
-                updateClearButton();
-            }
-            const sources = Array.isArray(data.sources) ? data.sources : [];
-            const msgNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);
 
-            if (Array.isArray(data.programs) && data.programs.length > 0 && msgNode) {
-                const actionWrap = document.createElement("div");
-                actionWrap.className = "message-sources";
-                const programsLink = document.createElement("a");
-                programsLink.href = "/programs";
-                programsLink.className = "btn btn-sm btn-pill-outline";
-                programsLink.textContent = `Открыть подобранные программы (${data.programs.length})`;
-                actionWrap.appendChild(programsLink);
-                msgNode.appendChild(actionWrap);
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let index;
+                while ((index = buffer.indexOf("\n\n")) !== -1) {
+                    const rawEvent = buffer.slice(0, index);
+                    buffer = buffer.slice(index + 2);
+                    const dataLine = rawEvent
+                        .split("\n")
+                        .find((line) => line.startsWith("data: "));
+                    if (!dataLine) continue;
+                    try {
+                        handleStreamEvent(JSON.parse(dataLine.slice(6)));
+                    } catch (_parseErr) {
+                        /* неполный JSON-чанк игнорируется */
+                    }
+                }
             }
-
-            renderSidebarSources(sources);
-            loadSessions();
         } catch (_err) {
-            typingNode.remove();
-            appendMessage("assistant", "Не удалось связаться с сервером. Проверьте соединение.", "error");
-        } finally {
+            finalizeAssistant(
+                "Не удалось связаться с сервером"
+                + (_err && _err.message ? ` (${_err.message})` : "")
+                + ". Проверьте соединение."
+            );
             input.disabled = false;
-            if (sendBtn) {
-                sendBtn.disabled = false;
-            }
+            if (sendBtn) sendBtn.disabled = false;
             input.focus();
+            return;
         }
+
+        finalizeAssistant(
+            lastError
+                ? `Ошибка оркестратора: ${lastError}`
+                : finalData
+                    ? null
+                    : "Стрим завершился без финального ответа — ответ ассистента не получен."
+        );
+        loadSessions();
+        input.disabled = false;
+        if (sendBtn) {
+            sendBtn.disabled = false;
+        }
+        input.focus();
     });
 });

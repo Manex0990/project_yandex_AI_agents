@@ -636,3 +636,114 @@ def test_programs_deduplicates_same_program_cards(client, monkeypatch):
     )
     html = client.get("/programs").get_data(as_text=True)
     assert html.count("Прикладная информатика") == 1
+
+
+def test_chat_send_stream_sse(client, monkeypatch):
+    """stream=true → SSE: сессия, статусы, дельты и финал с таблицей программ."""
+    import json
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+
+    def fake_stream(request_text, portfolio=None):
+        yield {"event": "status", "agent": "Подборщик", "text": "подбирает программы…"}
+        yield {"event": "delta", "agent": "Подборщик", "text": "строка списка"}
+        yield {
+            "event": "final",
+            "rounds_used": 1,
+            "stop_reason": "no_claims",
+            "total_tokens": 42,
+            "reply": (
+                "kind: programs\nround: 1\n\n## СПИСОК\n"
+                "1. «Программа», Вуз — балл 227, шанс: средняя\n"
+            ),
+            "sources": ["СПбГУ → Правила → с. 1"],
+        }
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
+    response = client.post(
+        "/chat/send",
+        json={"message": "стрим", "session_id": None, "stream": True},
+    )
+    assert response.status_code == 200
+    assert response.mimetype == "text/event-stream"
+    body = response.get_data(as_text=True)
+    assert '"event": "session"' in body
+    assert '"event": "status"' in body
+    assert '"event": "delta"' in body
+    assert '"event": "final"' in body
+    assert "строка списка" in body
+    assert '"programs"' in body and "Программа" in body
+    assert '"rows"' in body and "227" in body
+    session_id = json.loads(
+        next(line for line in body.splitlines() if '"event": "session"' in line)[6:]
+    )["session_id"]
+    from app.services import chats as chat_store
+
+    dialog = chat_store.read_dialog(session_id)
+    assert dialog["messages"][0]["text"] == "стрим"
+    assert dialog["messages"][-1]["sources"] == ["СПбГУ → Правила → с. 1"]
+
+
+def test_chat_send_stream_also_considered(client, monkeypatch):
+    """SSE-финал отдаёт рубрику «ТАКЖЕ РАССМОТРИТЕ» отдельным блоком (D-42)."""
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+
+    def fake_stream(request_text, portfolio=None):
+        yield {
+            "event": "final",
+            "rounds_used": 1,
+            "stop_reason": "no_claims",
+            "total_tokens": 42,
+            "reply": (
+                "kind: programs\nround: 1\n\n## СПИСОК\n"
+                "1. «Программа», Вуз — балл 227, шанс: средняя\n\n"
+                "## ТАКЖЕ РАССМОТРИТЕ\n| Вуз | Программа | Шанс |\n"
+                "| РАНХиГС | «Смежная» | надёжные |\n"
+            ),
+            "sources": [],
+        }
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
+    response = client.post(
+        "/chat/send",
+        json={"message": "посоветуй", "session_id": None, "stream": True},
+    )
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert '"also_considered"' in body
+    assert "РАНХиГС" in body and "Смежная" in body
+
+
+def test_chat_send_stream_also_fallback(client, monkeypatch):
+    """Без секции модели SSE-финал берёт рубрику, собранную оркестратором (D-42)."""
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+
+    def fake_stream(request_text, portfolio=None):
+        yield {
+            "event": "final",
+            "rounds_used": 1,
+            "stop_reason": "no_claims",
+            "total_tokens": 42,
+            "reply": (
+                "kind: programs\nround: 1\n\n## СПИСОК\n"
+                "1. «Программа», Вуз — балл 227, шанс: средняя\n"
+            ),
+            "sources": [],
+            "also_considered": [
+                ["Смежная", "РАНХиГС", "74.2 (зачислены 2025 г.)", "надёжные"]
+            ],
+        }
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
+    response = client.post(
+        "/chat/send",
+        json={"message": "посоветуй", "session_id": None, "stream": True},
+    )
+    body = response.get_data(as_text=True)
+    assert '"also_considered"' in body
+    assert "Смежная" in body

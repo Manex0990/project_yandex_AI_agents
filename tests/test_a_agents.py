@@ -413,6 +413,455 @@ def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
     assert len(calls) == config.MAX_ROUNDS * 2
 
 
+def test_portfolio_filters_map_form_labels():
+    """Лейблы формы портфеля канонизируются: «Математика (профиль)» → «Математика»."""
+    portfolio = {
+        "ege_scores": {"Математика (профиль)": 100, "Русский язык": 80},
+        "budget": True,
+        "city": "Москва",
+    }
+    filters = orchestrator._portfolio_filters(json.dumps(portfolio, ensure_ascii=False))
+    assert filters["subjects"] == ["Математика", "Русский язык"]
+    assert filters["city"] == "Москва" and filters["budget"] is True
+
+
+def test_tool_block_explains_empty_filters_result(monkeypatch):
+    """Пустой результат даже без предметного фильтра — ДАННЫЕ объясняют причину."""
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kwargs: {"programs": [], "total": 0}
+    )
+    portfolio = json.dumps(
+        {"ege_scores": {"Математика (профиль)": 100}, "city": "Осака"},
+        ensure_ascii=False,
+    )
+    block, programs, ranks = orchestrator._tool_data_block(portfolio)
+    assert programs == []
+    assert "предметный фильтр снят" in block
+    assert "совпадений 0 при фильтрах портфеля" in block
+    assert "Осака" in block
+
+
+def test_tool_block_falls_back_without_subject_filter(monkeypatch):
+    """Предметный фильтр дал пустоту при заданном городе → повтор без предметов."""
+    calls = []
+
+    def fake_find_programs(**kwargs):
+        calls.append(dict(kwargs))
+        if kwargs.get("subjects") is None:
+            return {
+                "programs": [
+                    {
+                        "university": "МГУ",
+                        "program": None,
+                        "direction": "Экономика",
+                        "source": "https://example.org",
+                    }
+                ],
+                "total": 1,
+            }
+        return {"programs": [], "total": 0}
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    portfolio = json.dumps(
+        {"ege_scores": {"Математика (профиль)": 100}, "city": "Москва"},
+        ensure_ascii=False,
+    )
+    block, programs, ranks = orchestrator._tool_data_block(portfolio)
+    assert len(calls) == 2 and calls[1].get("subjects") is None
+    assert programs and programs[0]["university"] == "МГУ"
+    assert "предметный фильтр снят" in block
+    assert "совпадений 0" not in block
+
+
+def test_tool_block_no_comment_without_filters(monkeypatch):
+    """Без портфеля комментарий о фильтрах не добавляется."""
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kwargs: {"programs": [], "total": 0}
+    )
+    block, _, _ = orchestrator._tool_data_block("")
+    assert "Комментарий оркестратора" not in block
+
+
+def test_run_cycle_stream_emits_deltas_and_final(monkeypatch, tmp_path):
+    """SSE-стык (ТЗ 3-1): статусы агентов, дельты текста и финал цикла."""
+
+    def fake_stream(role_file, data_block, stats=None):
+        round_no = int(re.search(r"Текущий раунд: (\d+)", data_block).group(1))
+        if role_file == "searcher.md":
+            yield "kind: programs\n"
+            yield (
+                f"round: {round_no}\n\n## СПИСОК\n"
+                "1. «Тестовая программа», Тестовый вуз — 227\n"
+            )
+        else:
+            yield "kind: remarks\n"
+            yield (
+                f"round: {round_no}\n\n## ЗАМЕЧАНИЯ\n"
+                "Тестовый вуз → Правила приёма → с. 1: условие не подтверждено\n"
+            )
+        if stats is not None:
+            stats["tokens"] = 21
+
+    monkeypatch.setattr(yandex, "ask_role_stream", fake_stream)
+    monkeypatch.setattr(orchestrator, "_find_programs", lambda **kwargs: "[]")
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    events = list(orchestrator.run_cycle_stream("Проверка стрима."))
+    statuses = [e for e in events if e["event"] == "status"]
+    deltas = [e for e in events if e["event"] == "delta"]
+    final = [e for e in events if e["event"] == "final"][-1]
+    assert [s["agent"] for s in statuses].count("Подборщик") == config.MAX_ROUNDS
+    assert any(s["agent"] == "Юрист" for s in statuses)
+    searcher_text = "".join(d["text"] for d in deltas if d["agent"] == "Подборщик")
+    assert "## СПИСОК" in searcher_text
+    assert final["stop_reason"] == "max_rounds"
+    assert "Тестовая программа" in final["reply"]
+    assert final["sources"] == ["Тестовый вуз → Правила приёма → с. 1"]
+    assert final["total_tokens"] == config.MAX_ROUNDS * 2 * 21
+
+
+def test_parse_program_rows_various_formats():
+    """Парсер СПИСОК: шапка «|» — колонки по смыслу вопроса; базовый формат."""
+    header_reply = (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "Вуз | Льгота | Условие\n"
+        "НИУ ВШЭ | победа во ВсОШ (диплом I–II степени) | "
+        "поступление без вступительных испытаний\n"
+    )
+    columns, rows = orchestrator._parse_program_rows(header_reply)
+    assert columns == ["Вуз", "Льгота", "Условие"]
+    assert rows == [
+        [
+            "НИУ ВШЭ",
+            "победа во ВсОШ (диплом I–II степени)",
+            "поступление без вступительных испытаний",
+        ]
+    ]
+
+    base_reply = (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "Информатика и вычислительная техника, МГТУ имени Баумана, "
+        "87.5, надёжные\n"
+        "1. «Тестовая программа», Тестовый вуз — балл 227, шанс: надёжная\n"
+        "Бизнес-информатика, Санкт-Петербургский государственный университет, "
+        "227, категория не определена\n"
+        "\nОриентир по статистике, не гарантия.\n"
+    )
+    columns, rows = orchestrator._parse_program_rows(base_reply)
+    assert columns is None
+    assert rows == [
+        [
+            "Информатика и вычислительная техника",
+            "МГТУ имени Баумана",
+            "87.5",
+            "надёжные",
+        ],
+        ["Тестовая программа", "Тестовый вуз", "227", "надёжная"],
+        [
+            "Бизнес-информатика",
+            "Санкт-Петербургский государственный университет",
+            "227",
+            "категория не определена",
+        ],
+    ]
+    assert (
+        orchestrator._parse_program_rows("kind: programs\nround: 1\n\n## ЗАМЕЧАНИЯ\n")
+        == (None, [])
+    )
+
+
+def test_rank_batch_groups_scales_and_scores(monkeypatch):
+    """B2.4: вызов rank_chances на каждую шкалу; показатель по DATASETS §4."""
+    captured = {}
+
+    def fake_mcp_calls(items):
+        captured["items"] = items
+        answers = []
+        for _, arguments in items:
+            answers.append({
+                "results": [
+                    {
+                        "university": candidate["university"],
+                        "program": candidate["program"],
+                        "direction": candidate["direction"],
+                        "category": "надёжные",
+                        "status": "ok",
+                        "reason": "сопоставимость подтверждена вызывающей стороной",
+                    }
+                    for candidate in arguments["candidates"]
+                ]
+            })
+        return answers
+
+    monkeypatch.setattr(orchestrator, "_mcp_calls", fake_mcp_calls)
+    programs = [
+        {
+            "university": "Вуз А",
+            "direction": "Д1",
+            "program": "П1",
+            "program_code": "01.03.01",
+            "score_basis": "entrance_exam_sum",
+        },
+        {
+            "university": "Вуз Б",
+            "direction": "Д2",
+            "program": None,
+            "score_basis": "ege_per_subject",
+        },
+    ]
+    ranks, calls_used = orchestrator._rank_chances_batch(
+        programs, {"математика": 90, "русский язык": 70}, 2026, "budget"
+    )
+    assert calls_used == 2
+    by_basis = {item[1]["score_basis"]: item[1] for item in captured["items"]}
+    assert by_basis["entrance_exam_sum"]["score"] == 160
+    assert by_basis["ege_per_subject"]["score"] == 80
+    candidate = by_basis["entrance_exam_sum"]["candidates"][0]
+    assert candidate["admission_status"] == "допущен"
+    assert candidate["comparison_confirmed"] is True
+    assert candidate["funding"] == "budget"
+    assert ranks[("Вуз А", "П1", "Д1")]["category"] == "надёжные"
+    assert ranks[("Вуз Б", None, "Д2")]["category"] == "надёжные"
+
+
+def test_rank_batch_degrades_on_mcp_failure(monkeypatch):
+    """Сбой rank_chances — reason на каждом кандидате, категории не выдумываются."""
+    monkeypatch.setattr(
+        orchestrator,
+        "_mcp_calls",
+        lambda items: [{"__error__": "поток прерван"}],
+    )
+    programs = [
+        {
+            "university": "Вуз А",
+            "direction": "Д1",
+            "program": "П1",
+            "score_basis": "entrance_exam_sum",
+        },
+    ]
+    ranks, calls_used = orchestrator._rank_chances_batch(
+        programs, {"математика": 90}, 2026, "budget"
+    )
+    assert calls_used == 1
+    entry = ranks[("Вуз А", "П1", "Д1")]
+    assert entry["category"] is None
+    assert "поток прерван" in entry["reason"]
+
+
+def test_full_match_ranks_by_history(monkeypatch, tmp_path):
+    """B2.4: общий вариант несёт категорию из rank_chances (формула DATASETS §4)."""
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_batch(jobs):
+        return [
+            {
+                "status": "ok",
+                "total_score": sum(job["ege_scores"].values()),
+                "breakdown": [],
+                "message": None,
+            }
+            for job in jobs
+        ]
+
+    def fake_rank_batch(programs, ege_scores, campaign, funding):
+        return {
+            (p["university"], p["program"], p["direction"]): {
+                "category": "надёжные",
+                "status": "ok",
+                "reason": "сопоставимость подтверждена вызывающей стороной",
+            }
+            for p in programs
+        }, 1
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score_batch", fake_calc_batch)
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", fake_rank_batch)
+    result = orchestrator.admission_routes("full_match", admission_profile())
+    ranked = [
+        option for option in result["options"] if option["competition"] == "общий"
+    ]
+    assert ranked and all(option["ranking"] == "надёжные" for option in ranked)
+    assert "rank_chances" in result["calls"]
+    assert not any("ещё не реализован" in notice for notice in result["notice"])
+
+
+def test_tool_block_includes_rank_chances(monkeypatch):
+    """ДАННЫЕ Подборщика получают категории из rank_chances (searcher.md, B2.4)."""
+    monkeypatch.setattr(
+        orchestrator,
+        "_find_programs",
+        lambda **kwargs: json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS)),
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_rank_chances_batch",
+        lambda programs, ege_scores, campaign, funding: (
+            {
+                ("Тестовый вуз", "Прикладная информатика", "информатика"): {
+                    "category": "средние",
+                    "status": "ok",
+                    "university": "Тестовый вуз",
+                    "program": "Прикладная информатика",
+                    "direction": "информатика",
+                    "reason": "сопоставимость подтверждена вызывающей стороной",
+                }
+            },
+            1,
+        ),
+    )
+    portfolio = json.dumps(
+        {
+            "ege_scores": {"Математика (профиль)": 82, "Русский язык": 71},
+            "budget": True,
+            "city": "Санкт-Петербург",
+            "direction": "информатика",
+        },
+        ensure_ascii=False,
+    )
+    block, _, ranks = orchestrator._tool_data_block(portfolio)
+    assert "rank_chances →" in block
+    assert "средние" in block and "Тестовый вуз" in block
+    assert ranks[("Тестовый вуз", "Прикладная информатика", "информатика")][
+        "category"
+    ] == "средние"
+
+
+def test_tool_block_hints_missing_scores(monkeypatch):
+    """Без баллов ЕГЭ в портфеле — честная пометка вместо выдуманных категорий."""
+    monkeypatch.setattr(
+        orchestrator,
+        "_find_programs",
+        lambda **kwargs: json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS)),
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_rank_chances_batch",
+        lambda *args, **kwargs: pytest.fail("ранжирование без баллов не вызывается"),
+    )
+    block, _, _ = orchestrator._tool_data_block("{}")
+    assert "баллы ЕГЭ не заданы" in block
+
+
+def test_write_exchange_extracts_section_from_reasoning(monkeypatch, tmp_path):
+    """GLM-стиль (D-41): размышления и подразделы до секции срезаются,
+    файл собирается из «## СПИСОК»; блок <think> вырезается."""
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    answer = (
+        "<think>Проанализирую выдачу и выберу релевантные программы.</think>\n\n"
+        "Сначала проанализирую данные.\n\n## Анализ\nМГУ — 100 групп.\n\n"
+        "## СПИСОК\n1. «Тестовая программа», Тестовый вуз — 227, шанс: надёжные\n\n"
+        "Ориентир по статистике, не гарантия\n"
+    )
+    text, errors = orchestrator._write_exchange("programs", 1, answer)
+    assert errors == []
+    assert text.startswith("kind: programs\nround: 1\n\n## СПИСОК")
+    assert "Анализ" not in text
+    assert "Проанализирую выдачу" not in text
+
+
+def test_write_exchange_honest_invalid_without_section(monkeypatch, tmp_path):
+    """Секции нет вовсе (чистые размышления) — честный invalid, не выдумка."""
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    text, errors = orchestrator._write_exchange(
+        "programs", 1, "Я ещё думаю над ответом."
+    )
+    assert errors and any("нет секции" in item for item in errors)
+    assert "## СПИСОК" not in text
+
+
+def test_parse_program_rows_also_section():
+    """Рубрика «ТАКЖЕ РАССМОТРИТЕ» парсится отдельно от СПИСОК (D-42)."""
+    reply = (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "1. «Информатика», ВШЭ — 87.5, шанс: средние\n\n"
+        "## ТАКЖЕ РАССМОТРИТЕ\n| Вуз | Программа | Средний балл | Шанс |\n"
+        "| РАНХиГС | «Бизнес-информатика» | 74.2 | надёжные |\n"
+    )
+    columns, rows = orchestrator._parse_program_rows(reply)
+    assert columns is None
+    assert rows == [["Информатика", "ВШЭ", "87.5", "средние"]]
+    also_columns, also_rows = orchestrator._parse_program_rows(
+        reply, "ТАКЖЕ РАССМОТРИТЕ"
+    )
+    assert also_columns == ["Вуз", "Программа", "Средний балл", "Шанс"]
+    assert also_rows == [["РАНХиГС", "Бизнес-информатика", "74.2", "надёжные"]]
+
+
+def test_validate_exchange_allows_also_section():
+    """Секция после «## СПИСОК» не нарушает контракт — заморожена только первая."""
+    text = (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "1. «Программа», Вуз — 227, шанс: надёжные\n\n"
+        "## ТАКЖЕ РАССМОТРИТЕ\n1. «Смежная», Вуз — 210, шанс: надёжные\n"
+    )
+    assert orchestrator.validate_exchange(text) == []
+
+
+def test_run_cycle_retries_when_searcher_lost_section(monkeypatch, tmp_path):
+    """GLM израсходовал лимит на размышления и отдал пустой контент — повтор."""
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    monkeypatch.setattr(orchestrator, "_find_programs", lambda **kwargs: "[]")
+    monkeypatch.setattr(
+        orchestrator, "_corpus_block", lambda *args, **kwargs: "нет чанков"
+    )
+    searcher_calls = 0
+
+    def fake_ask(role_file, data_block, **kwargs):
+        nonlocal searcher_calls
+        round_no = int(re.search(r"Текущий раунд: (\d+)", data_block).group(1))
+        if role_file == "searcher.md":
+            searcher_calls += 1
+            if searcher_calls == 1:
+                return ("Я анализирую данные.", 100)
+            return (
+                f"kind: programs\nround: {round_no}\n\n## СПИСОК\n"
+                "1. «Тестовая программа», Тестовый вуз — 227, шанс: надёжные\n",
+                100,
+            )
+        remarks = (
+            "Претензий к списку нет; по условиям, которых нет в чанках, — данных нет."
+        )
+        return (
+            f"kind: remarks\nround: {round_no}\n\n## ЗАМЕЧАНИЯ\n{remarks}\n",
+            10,
+        )
+
+    monkeypatch.setattr(orchestrator, "_ask_role", fake_ask)
+    result = orchestrator.run_cycle("Проверка ретрая.")
+    assert searcher_calls == 2
+    assert result["stop_reason"] == "no_claims"
+    assert "Тестовая программа" in result["reply"]
+
+
+def test_also_considered_rows_from_ranks():
+    """Fallback-рубрика (D-42): низшие средние выдачи, секция модели в приоритете."""
+    ranks = {
+        ("ВШЭ", "Экономика", "Экономика"): {
+            "average_score": 92.5,
+            "year": 2025,
+            "ranking": "амбициозные",
+        },
+        ("РАНХиГС", "Бизнес-информатика", None): {
+            "average_score": 74.2,
+            "year": 2025,
+            "ranking": "надёжные",
+        },
+        ("МГУ", "Почвоведение", "Почвоведение"): {"average_score": 79.3, "year": 2025},
+        ("ВШЭ", None, "Филология"): {"average_score": 80.1},
+        ("МИФИ", "Без среднего", "Кибернетика"): {"ranking": "средние"},
+    }
+    rows = orchestrator._also_considered_rows("## СПИСОК\n«Что-то»", ranks)
+    assert rows == [
+        ["Бизнес-информатика", "РАНХиГС", "74.2 (зачислены 2025 г.)", "надёжные"],
+        ["Почвоведение", "МГУ", "79.3 (зачислены 2025 г.)", "категория не определена"],
+        ["Филология", "ВШЭ", "80.1", "категория не определена"],
+        ["Экономика", "ВШЭ", "92.5 (зачислены 2025 г.)", "амбициозные"],
+    ]
+    assert orchestrator._also_considered_rows("## ТАКЖЕ РАССМОТРИТЕ", ranks) is None
+    assert orchestrator._also_considered_rows("## СПИСОК", {}) is None
+
+
 def test_run_cycle_returns_reply_and_citations(monkeypatch, tmp_path):
     """Стык с вебом (ТЗ 3-1): run_cycle возвращает список и цитаты Юриста."""
 
@@ -505,6 +954,9 @@ def test_a14_control_portfolio_rebuild(monkeypatch, tmp_path):
 
     monkeypatch.setattr(orchestrator, "_ask", fake_ask)
     monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    monkeypatch.setattr(
+        orchestrator, "_rank_chances_batch", lambda *args, **kwargs: ({}, 0)
+    )
     result = orchestrator.run_cycle(
         "Ищу бюджет по информатике.", portfolio=control_portfolio("base")
     )
