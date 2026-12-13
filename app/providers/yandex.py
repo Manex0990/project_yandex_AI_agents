@@ -1,5 +1,4 @@
-"""yandex.py — клиент Yandex AI Studio: чатные модели через
-OpenAI-совместимый API (D-02)."""
+"""yandex.py — клиент Yandex AI Studio: чатные модели через OpenAI-совместимый API (D-02)."""
 
 import os
 from pathlib import Path
@@ -13,8 +12,7 @@ PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _settings():
-    """Подключение и модели — только из .env (шаблон .env.example);
-    читается на вызов."""
+    """Подключение и модели — только из .env (шаблон .env.example); читается на вызов."""
     from dotenv import load_dotenv
 
     load_dotenv(REPO_ROOT / ".env")
@@ -55,3 +53,4 @@ def ask_role(role_file, data_block, draft=False):
     usage = response.usage
     tokens = usage.prompt_tokens + usage.completion_tokens if usage else 0
     return response.choices[0].message.content or "", tokens
+

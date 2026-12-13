@@ -47,9 +47,7 @@ def extract_rows(alias):
         code_lines += len(matches)
         for position, (index, match) in enumerate(matches):
             previous = matches[position - 1][0] + 1 if position else 0
-            following = (
-                matches[position + 1][0] if position + 1 < len(matches) else len(lines)
-            )
+            following = matches[position + 1][0] if position + 1 < len(matches) else len(lines)
             window = lines[max(previous, index - 3) : min(following, index + 10)]
             exams = [line for line in window if EXAM.search(line)]
             if not exams:
@@ -147,9 +145,7 @@ def main():
         report.append("")
         if recall < 0.2:
             REPORT.write_text("\n".join(report) + "\n", encoding="utf-8", newline="\n")
-            raise SystemExit(
-                f"Разобрано менее 20% кодов {short}; нужна проверка автора"
-            )
+            raise SystemExit(f"Разобрано менее 20% кодов {short}; нужна проверка автора")
 
     report += [
         "## Пробелы корпуса",

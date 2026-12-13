@@ -22,21 +22,15 @@ def build_report():
         or not (entry["chunk"] is None or isinstance(entry["chunk"], str))
         for entry in aliases
     ):
-        raise ValueError(
-            "У каждой записи должны быть вуз, краткое имя, псевдонимы и chunk"
-        )
+        raise ValueError("У каждой записи должны быть вуз, краткое имя, псевдонимы и chunk")
     names = [entry["university"] for entry in aliases]
     chunks = [entry["chunk"] for entry in aliases if entry["chunk"] is not None]
     files = {path.stem for path in CHUNKS.glob("*.json")} - {"Минобрнауки"}
 
     if len(names) != len(set(names)) or set(names) != universities:
-        raise ValueError(
-            "Псевдонимы должны содержать каждый вуз каталога ровно один раз"
-        )
+        raise ValueError("Псевдонимы должны содержать каждый вуз каталога ровно один раз")
     if len(chunks) != len(set(chunks)) or set(chunks) != files:
-        raise ValueError(
-            "Файлы чанков должны быть сопоставлены вузам ровно по одному разу"
-        )
+        raise ValueError("Файлы чанков должны быть сопоставлены вузам ровно по одному разу")
     if any(
         not entry["short"]
         or entry["short"] not in entry["aliases"]
@@ -66,9 +60,7 @@ def build_report():
         if chunk_name is not None:
             data = json.loads((CHUNKS / f"{chunk_name}.json").read_bytes())
             if not data or {chunk["university"] for chunk in data} != {chunk_name}:
-                raise ValueError(
-                    f"Файл «{chunk_name}.json» пуст или содержит другой вуз"
-                )
+                raise ValueError(f"Файл «{chunk_name}.json» пуст или содержит другой вуз")
             count = len(data)
             total_chunks += count
             last_page = max(chunk["page_end"] for chunk in data)
@@ -92,8 +84,7 @@ def build_report():
         "",
         "Наличие документа не является проверкой содержания правил.",
         "",
-        "| Вуз | Краткое название | Записей каталога | Направлений | "
-        "Чанков | Максимальная страница | Статус |",
+        "| Вуз | Краткое название | Записей каталога | Направлений | Чанков | Максимальная страница | Статус |",
         "| --- | --- | ---: | ---: | ---: | ---: | --- |",
         *rows,
         "",

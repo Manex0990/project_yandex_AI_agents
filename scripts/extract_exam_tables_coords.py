@@ -11,11 +11,7 @@ OUTPUT = CATALOG / "extracted_coords"
 REPORT = ROOT / "docs/table_extraction_coords_report.md"
 PILOTS = ("НИУ МЭИ", "РГПУ имени Герцена", "СПбПУ")
 # Границы разделов с перечнями испытаний в трёх документах пилота.
-TABLE_SECTIONS = {
-    "НИУ МЭИ": (38, 60),
-    "РГПУ имени Герцена": (58, 146),
-    "СПбПУ": (45, 72),
-}
+TABLE_SECTIONS = {"НИУ МЭИ": (38, 60), "РГПУ имени Герцена": (58, 146), "СПбПУ": (45, 72)}
 CODE = re.compile(r"\b\d{2}\.\d{2}\.\d{2}\b")
 CODE_START = re.compile(r"^\s*(\d{2}\.\d{2}\.\d{2})\b")
 SUBJECT = re.compile(
@@ -64,24 +60,18 @@ def combine(fragments):
         else:
             groups[-1].append(fragment)
     return "\n".join(
-        "".join(
-            fragment["text"] for fragment in sorted(group, key=lambda item: item["x"])
-        )
+        "".join(fragment["text"] for fragment in sorted(group, key=lambda item: item["x"]))
         for group in groups
     )
 
 
 def page_rows(fragments, university, short, document, number):
-    code_fragments = [
-        fragment for fragment in fragments if CODE_START.match(fragment["text"])
-    ]
+    code_fragments = [fragment for fragment in fragments if CODE_START.match(fragment["text"])]
     if not code_fragments:
         return []
     code_columns = clusters([fragment["x"] for fragment in code_fragments], 6)
     code_x = max(code_columns, key=lambda group: group[1])[0]
-    code_fragments = [
-        fragment for fragment in code_fragments if abs(fragment["x"] - code_x) <= 6
-    ]
+    code_fragments = [fragment for fragment in code_fragments if abs(fragment["x"] - code_x) <= 6]
     code_fragments.sort(key=lambda fragment: -fragment["y"])
     subject_clusters = clusters(
         [
@@ -99,11 +89,7 @@ def page_rows(fragments, university, short, document, number):
     for index, code_fragment in enumerate(code_fragments):
         y = code_fragment["y"]
         above = (code_fragments[index - 1]["y"] + y) / 2 if index else y + 32
-        below = (
-            (y + code_fragments[index + 1]["y"]) / 2
-            if index + 1 < len(code_fragments)
-            else y - 32
-        )
+        below = (y + code_fragments[index + 1]["y"]) / 2 if index + 1 < len(code_fragments) else y - 32
         region = [fragment for fragment in fragments if below < fragment["y"] <= above]
         inline = CODE_START.sub("", code_fragment["text"], count=1)
         same_line = [
@@ -182,11 +168,7 @@ def main():
         path = RAW / f"{alias['chunk']} — Правила приёма 2026.pdf"
         reader = PdfReader(path)
         document = path.relative_to(ROOT).as_posix()
-        catalog = {
-            row["program_code"]
-            for row in scores
-            if row["university"] == alias["university"]
-        }
+        catalog = {row["program_code"] for row in scores if row["university"] == alias["university"]}
         grouped = {code for code in catalog if code.endswith(".00.00")}
         directions = catalog - grouped
         strict_pages = []
@@ -213,11 +195,7 @@ def main():
                 wide_codes.update(page_codes)
                 first, last = TABLE_SECTIONS[short]
                 if first <= page_number <= last:
-                    rows.extend(
-                        page_rows(
-                            fragments, alias["university"], short, document, page_number
-                        )
-                    )
+                    rows.extend(page_rows(fragments, alias["university"], short, document, page_number))
         rows.sort(key=lambda row: (row["page"], row["code"], row["direction_raw"]))
         (OUTPUT / f"{short}.json").write_text(
             json.dumps(rows, ensure_ascii=False, indent=2) + "\n",
@@ -227,11 +205,7 @@ def main():
         with_exams = {row["code"] for row in rows if row["exams_raw"].strip()}
         matched = with_exams & directions
         complete = sum(
-            bool(
-                row["code"]
-                and row["direction_raw"].strip()
-                and row["exams_raw"].strip()
-            )
+            bool(row["code"] and row["direction_raw"].strip() and row["exams_raw"].strip())
             for row in rows
         )
         recall = len(matched) / len(directions) if directions else 0
@@ -240,47 +214,32 @@ def main():
         missing_exams = (directions & found) - with_exams
         print(
             f"{short}: страниц strict/wide {len(strict_pages)}/{len(wide_pages)}, "
-            f"кодов strict/wide {len(strict_codes & directions)}/"
-            f"{len(wide_codes & directions)}, "
+            f"кодов strict/wide {len(strict_codes & directions)}/{len(wide_codes & directions)}, "
             f"строк {len(rows)}, полных {complete}, кодов {len(found)}, "
             f"совпало {len(matched)}/{len(directions)}, recall {recall:.1%}."
         )
         report += [
             f"## {short}", "",
             f"- Страниц strict/wide: {len(strict_pages)}/{len(wide_pages)}.",
-            f"- Кодов каталога strict/wide: {len(strict_codes & directions)}/"
-            f"{len(wide_codes & directions)}.",
-            f"- Строк: {len(rows)}, структурно полных: {complete}, "
-            f"уникальных кодов: {len(found)}.",
-            f"- Групповых кодов xx.00.00 в каталоге: {len(grouped)}; "
-            f"совпало направлений: {len(matched)}/{len(directions)}, "
-            f"recall без групп: {recall:.1%}.",
-            f"- Не попали в широкий фильтр: "
-            f"{', '.join(sorted(absent_filter)) or 'нет'}.",
+            f"- Кодов каталога strict/wide: {len(strict_codes & directions)}/{len(wide_codes & directions)}.",
+            f"- Строк: {len(rows)}, структурно полных: {complete}, уникальных кодов: {len(found)}.",
+            f"- Групповых кодов xx.00.00 в каталоге: {len(grouped)}; совпало направлений: "
+            f"{len(matched)}/{len(directions)}, recall без групп: {recall:.1%}.",
+            f"- Не попали в широкий фильтр: {', '.join(sorted(absent_filter)) or 'нет'}.",
             f"- Код найден широким фильтром, но строка не собрана: "
             f"{', '.join(sorted(missing_rows)) or 'нет'}.",
             f"- Код собран, но испытания не отделились ни в одной строке: "
             f"{', '.join(sorted(missing_exams)) or 'нет'}.",
-            f"- Кодов каталога нет в тексте документа: "
-            f"{', '.join(sorted(directions - all_codes)) or 'нет'}.",
+            f"- Кодов каталога нет в тексте документа: {', '.join(sorted(directions - all_codes)) or 'нет'}.",
             "",
             "### Строкам нужна ручная проверка",
             "",
         ]
         for row in rows[:15]:
-            layout = (
-                reader.pages[row["page"] - 1].extract_text(extraction_mode="layout")
-                or ""
-            )
+            layout = reader.pages[row["page"] - 1].extract_text(extraction_mode="layout") or ""
             lines = layout.splitlines()
-            line_number = next(
-                (i for i, line in enumerate(lines) if row["code"] in line), None
-            )
-            excerpt = (
-                "\n".join(lines[max(0, line_number - 2):line_number + 4])
-                if line_number is not None
-                else ""
-            )
+            line_number = next((i for i, line in enumerate(lines) if row["code"] in line), None)
+            excerpt = "\n".join(lines[max(0, line_number - 2):line_number + 4]) if line_number is not None else ""
             report += [
                 f"**{row['page']} | {row['code']}**",
                 "",

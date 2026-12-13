@@ -221,7 +221,7 @@ LLM_API_KEY в логах.
 programs.py — D-18); бизнес-логика за эндпоинтами живёт в app/services/
 и MCP-инструментах и в routes не дублируется.
 
-## 8.1. Контракт подтверждения записи (ТЗ 3-2, B5.3, D-10)
+Контракт подтверждения записи (ТЗ 3-2 Арсения, B5.3, D-10):
 
 - каждая мутирующая операция (запись/изменение/удаление портфеля и диалогов)
   принимает обязательный флаг подтверждения — поле `confirmed: true` в теле
@@ -239,111 +239,6 @@ programs.py — D-18); бизнес-логика за эндпоинтами ж�
 - сервисные функции с флагом: portfolio.write_portfolio(data, confirmed,
   actor), portfolio.delete_portfolio(confirmed, actor);
   read_portfolio() — без флага.
-
-## 8.2. Эндпоинты веб-приложения — контракт (заморожен 2026-12-02)
-
-Заморожен: 2026-12-02. Изменения — только через средний синк.
-
-### GET /health
-
-Ответ (JSON):
-```json
-{
-  "status": "ok",
-  "version": "0.1.0"
-}
-```
-
-### GET /chat
-
-Рендерит шаблон `chat.html`. Передаваемые переменные:
-- `messages`: `list[{role: "user"|"assistant", text: str}]`
-- `sources`: `list[{university: str, document: str, page: int, url: str}]`
-
-### POST /chat/send
-
-Тело запроса (JSON):
-```json
-{"message": str, "session_id": str | null}
-```
-
-Ответ (JSON):
-```json
-{
-  "reply": str,
-  "sources": list[{university: str, document: str, page: int, url: str}],
-  "session_id": str
-}
-```
-
-### GET /portfolio
-
-Рендерит шаблон `portfolio.html`. Передаваемые переменные:
-- `portfolio`:
-  ```json
-  {
-    "ege_scores": {subject: int, ...} | null,
-    "individual_achievements": list[str],
-    "city": str | null,
-    "budget": bool | null
-  }
-  ```
-  Полный состав — схема portfolio v1/v2 (раздел 3); страница показывает
-  сохранённый профиль или пустой каркас. Поле `individual_achievements`
-  рендерится блоком «Индивидуальные достижения».
-
-### POST /portfolio
-
-Сохраняет портфель. Тело запроса (JSON):
-```json
-{"portfolio": {портфель по схеме}, "confirmed": true, "actor": str}
-```
-Без `confirmed: true` (строго булево `true`, флаг-строка отклоняется) →
-HTTP 428 `{"error": "confirmation_required"}`, файл не меняется (D-10).
-Успех → 200 `{"status": "saved"}`; невалидный портфель → 400 `{"error": ...}`.
-
-### POST /portfolio/delete
-
-Удаляет портфель. Тело запроса (JSON):
-```json
-{"confirmed": true, "actor": str}
-```
-Без `confirmed: true` → 428; портфеля нет → 404
-`{"error": "portfolio_not_found"}`; успех → 200 `{"status": "deleted"}`.
-
-### POST /chat/dialog/delete
-
-Очищает диалог. Тело запроса (JSON):
-```json
-{"session_id": str, "confirmed": true, "actor": str}
-```
-Нет `session_id` → 400 `{"error": "session_id_required"}`; без
-`confirmed: true` → 428 `{"error": "confirmation_required"}`; диалога нет →
-404 `{"error": "dialog_not_found"}`; успех → 200 `{"status": "deleted"}`.
-
-### GET /programs
-
-Рендерит шаблон `programs.html`. Карточки собираются из живого ответа
-`orchestrator.admission_routes("full_match", profile)` (раздел 9):
-- `programs`: `list[{
-    name: str,
-    university: str,
-    competition: str | null,
-    category: "reliable" | "medium" | "ambitious" | null,
-    chance: str | null,
-    cost: int | null,
-    conditions: list[str],
-    sources: list[{university, document, page, url}],
-    conditions_unverified: bool,
-    id_coeff_unverified: bool
-  }]`
-- `notice`: `list[str]` — пометки подбора (недоступные инструменты,
-  неопределённости)
-
-Категория и шанс берутся из `ranking` (пока `rank_chances` не подключён —
-`None`, в карточке «Данных нет»); бейджи «условия не проверены» и
-«коэффициент ИД не подтверждён» рисуются только когда поле так помечено
-бэкендом. Порядок: `reliable` → `medium` → `ambitious` → без категории.
 
 ## 9. Структурированный ответ о вариантах поступления (для веба)
 

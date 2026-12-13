@@ -41,9 +41,7 @@ def test_embedding_verification_and_reuse(tmp_path):
     chunks = [chunk, dict(chunk, page_start=4)]
     input_hashes = [key for key, _ in embedding_inputs(chunks, model)]
     assert input_hashes[0] == input_hashes[1]
-    rc_model = model.replace("latest", "rc")
-    actual = next(embedding_inputs(chunks, rc_model))[0]
-    assert input_hashes[0] != actual
+    assert input_hashes[0] != next(embedding_inputs(chunks, model.replace("latest", "rc")))[0]
     save_embedding_batch(tmp_path, [(input_hashes[0], np.ones(DIMENSIONS))])
 
     assert check_embeddings(tmp_path, chunks, model, build=True) == 0
@@ -88,10 +86,7 @@ def test_lookup_refuses_questions_outside_corpus_and_returns_citation():
             "message": "Данных нет",
         }, number
 
-    question = (
-        "Когда МГУ начинает принимать документы на первый курс "
-        "бакалавриата в 2026 году?"
-    )
+    question = "Когда МГУ начинает принимать документы на первый курс бакалавриата в 2026 году?"
     result = search.lookup(question)
     assert result["status"] == "ok"
     assert all(row["university"] == "МГУ" for row in result["chunks"])
