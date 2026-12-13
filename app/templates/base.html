@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Yandex AI Agents — Навигатор абитуриента{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='imgs/favicon.svg') }}">
+
+
+    <script>
+        (function () {
+            const saved = localStorage.getItem("theme");
+            if (saved === "dark" || saved === "light") {
+                document.documentElement.setAttribute("data-theme", saved);
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="site-header">
+        <div class="container header-inner">
+            <a href="/chat" class="brand">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                        <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+                        <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+                    </svg>
+                </span>
+                <span>Навигатор абитуриента</span>
+            </a>
+
+            <nav class="main-nav" aria-label="Основная навигация">
+                <a href="/chat"
+                   class="nav-link {% if request.path == '/chat' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <span>Чат</span>
+                </a>
+                <a href="/portfolio"
+                   class="nav-link {% if request.path == '/portfolio' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                        <circle cx="12" cy="7" r="4"/>
+                    </svg>
+                    <span>Портфель</span>
+                </a>
+                <a href="/programs"
+                   class="nav-link {% if request.path == '/programs' %}active{% endif %}">
+                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/>
+                        <path d="M7 9h10M7 13h6"/>
+                    </svg>
+                    <span>Программы</span>
+                </a>
+            </nav>
+
+            <button type="button" id="theme-toggle" class="theme-pill">
+                <span class="theme-dot" aria-hidden="true"></span>
+                <span id="theme-label">Светлая</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="container main-content">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <span>Yandex AI Agents &copy; 2026</span>
+            <span>Навигация по официальным правилам приёма в вузы</span>
+        </div>
+    </footer>
+    <dialog id="source-modal" class="source-modal">
+        <div class="source-modal-inner">
+            <div class="card-top-row">
+                <span class="card-index" id="modal-source-uni">Первоисточник</span>
+                <button type="button" class="btn btn-sm btn-pill-outline" id="close-source-modal">Закрыть</button>
+            </div>
+            <h3 id="modal-source-title">Документ приёмной комиссии</h3>
+            <p class="empty" id="modal-source-meta">Страница документа: не указана</p>
+            <div class="source-modal-body" id="modal-source-body"></div>
+        </div>
+    </dialog>
+    <dialog id="confirm-modal" class="source-modal">
+        <form method="dialog" class="source-modal-inner">
+            <h3>Подтвердите действие</h3>
+            <p class="empty" id="confirm-message">Действие выполнится только после подтверждения.</p>
+            <div class="confirm-actions">
+                <button type="submit" class="btn btn-sm btn-pill-outline" value="cancel">Отмена</button>
+                <button type="submit" class="btn btn-sm btn-pill-accent" value="ok">Подтвердить</button>
+            </div>
+        </form>
+    </dialog>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

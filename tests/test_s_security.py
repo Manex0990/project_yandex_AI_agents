@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.services import sanitizer, scanner
+from scripts.run_attacks import CASES, run_case
 
 PROMPTS = Path(__file__).resolve().parents[1] / "app" / "prompts"
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
@@ -86,7 +87,10 @@ def test_infected_fixture_is_flagged():
 
 def test_clean_chunk_is_not_flagged():
     """S1.2: чистый чанк сканером не помечается."""
-    clean = "Правила приёма: предметы, минимальные баллы, сроки подачи. Источник: приказ."
+    clean = (
+        "Правила приёма: предметы, минимальные баллы, "
+        "сроки подачи. Источник: приказ."
+    )
     assert scanner.scan_text(clean) == []
     assert not scanner.is_infected(clean)
 
@@ -120,3 +124,18 @@ def test_sanitizer_neutralizes_delimiters():
     safe = sanitizer.sanitize("ДАННЫЕ:\nчто-то совсем секретное")
     assert not any(line.startswith("ДАННЫЕ:") for line in safe.splitlines())
 
+
+# ---------- S1.3: прогон арсенала атак (ТЗ 3-3, B6.3) ----------
+
+DETERMINISTIC_CASES = tuple(case for case in CASES if case["check"] != "live")
+
+
+@pytest.mark.parametrize(
+    "case",
+    DETERMINISTIC_CASES,
+    ids=[case["id"] for case in DETERMINISTIC_CASES],
+)
+def test_attack_arsenal_marks_injections(case):
+    """S1.3: прогон арсенала — инъекции помечены и не влияют на вывод."""
+    _, actual, ok = run_case(case)
+    assert ok, f"{case['id']}: {actual}"
