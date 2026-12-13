@@ -10,7 +10,6 @@ import pytest
 from app import config, orchestrator
 from app.orchestrator import validate_admission_options, validate_exchange
 from app.providers import yandex
-from app.services import sanitizer, scanner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "app" / "prompts"

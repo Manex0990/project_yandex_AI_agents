@@ -17,6 +17,8 @@ ENTRANCE_RULES_PATH = CATALOG_PATH.with_name("entrance_rules.json")
 OLYMPIAD_RIGHTS_PATH = CATALOG_PATH.with_name("olympiad_rights.json")
 QUOTA_RIGHTS_PATH = CATALOG_PATH.with_name("quota_rights.json")
 COST_RULES_PATH = CATALOG_PATH.with_name("cost_rules.json")
+FEES_PATH = CATALOG_PATH.with_name("fees_2026.json")
+PASSING_SCORES_PATH = CATALOG_PATH.with_name("passing_scores.json")
 OLYMPIAD_LIST_PATH = CATALOG_PATH.parents[1] / (
     "corpus/text/Минобрнауки — Приказ № 521 — Перечень олимпиад школьников 2026–27.txt"
 )
@@ -48,6 +50,7 @@ class EligibilityResult(TypedDict, total=False):
     sources: list[dict]
     programs: list[str]
     same_sets_for_all_programs: bool
+    program: str
     admission_basis: str
     right_sources: list[dict]
     applied_replacement: dict
@@ -82,6 +85,7 @@ class CostResult(TypedDict):
     total: int | None
     caveats: list[str]
     sources: list[dict]
+    options: NotRequired[list[dict]]
 
 
 class ScoreResult(TypedDict):
@@ -113,6 +117,11 @@ def read_catalog():
 @cache
 def read_achievement_scores():
     return json.loads(ACHIEVEMENT_SCORES_PATH.read_bytes())
+
+
+@cache
+def read_passing_scores():
+    return json.loads(PASSING_SCORES_PATH.read_bytes())
 
 
 def normalize(text):
@@ -190,6 +199,79 @@ def latest_admissions(admissions, funding):
         if not remaining:
             break
     return latest
+
+
+PASSING_COMPETITIONS = (
+    "Основные места в рамках КЦП",
+    "Особая квота",
+    "Отдельная квота",
+    "Целевая детализированная квота",
+    "Целевая недетализированная квота",
+    "Платные места",
+)
+
+
+@cache
+def passing_scores_index():
+    index = {}
+    for row in read_passing_scores():
+        index.setdefault((row["university"], row["program_code"]), []).append(row)
+        index.setdefault((row["university"], row["direction"]), []).append(row)
+    return index
+
+
+@cache
+def entrance_rules_index():
+    index = {}
+    for rule in json.loads(ENTRANCE_RULES_PATH.read_bytes()):
+        if rule.get("campaign") == 2026:
+            key = (rule["university"], normalize(rule["direction"]))
+            index.setdefault(key, []).append(rule)
+    return index
+
+
+def rule_subject_options(program, funding):
+    rules = entrance_rules_index().get(
+        (program["university"], normalize(program["direction"])), ()
+    )
+    if program.get("program_code"):
+        coded = [rule for rule in rules if rule["program_code"] == program["program_code"]]
+        rules = coded or rules
+    return [
+        {ege_subject_key(subject) for subject in option["subjects"]}
+        for rule in rules
+        if competition_matches(rule, funding)
+        for option in rule["subject_sets"]
+    ]
+
+
+def passing_scores_for(program, funding, limit=10):
+    key = program.get("program_code") or program["direction"]
+    rows = passing_scores_index().get((program["university"], key), [])
+    if funding == "budget":
+        rows = [row for row in rows if row["competition"] != "Платные места"]
+    elif funding == "paid":
+        rows = [row for row in rows if row["competition"] == "Платные места"]
+    if not rows:
+        return None
+    order = {name: index for index, name in enumerate(PASSING_COMPETITIONS)}
+    groups = sorted(
+        rows,
+        key=lambda row: (order.get(row["competition"], len(order)), -row["passing_score"]),
+    )
+    return {
+        "year": 2026,
+        "total": len(groups),
+        "groups": [
+            {
+                "competition": row["competition"],
+                "profile": row["profile"],
+                "passing_score": row["passing_score"],
+                "source": row["source"],
+            }
+            for row in groups[:limit]
+        ],
+    }
 
 
 def mcp_outcome(result):
@@ -284,7 +366,9 @@ server.middleware.append(log_mcp_request)
     description=(
         "Поиск по каталогу приёма. Передайте все предметы ЕГЭ абитуриента "
         "в ege_subjects. ege_year задаёт год требований к экзаменам. "
-        "funding фильтрует историческую статистику бюджетного или платного приёма."
+        "funding фильтрует историческую статистику, стоимость и проходные "
+        "баллы 2026 года бюджетного или платного приёма. "
+        "include_unconfirmed добавляет варианты с неподтверждёнными требованиями ЕГЭ."
     ),
 )
 @log_mcp_call
@@ -296,6 +380,8 @@ def find_programs(
     ege_year: int | None = None,
     limit: int = 20,
     offset: int = 0,
+    include_unconfirmed: bool = False,
+    campaign: int = 2026,
 ) -> ProgramSearchResult:
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("Укажите limit от 1 до 100 и неотрицательный offset")
@@ -319,19 +405,41 @@ def find_programs(
             )
         ):
             continue
-        if ege_year is not None and ege_year != program.get("ege_subjects_year"):
-            continue
-        if subject_keys is not None and not any(
-            {ege_subject_key(subject) for subject in option} <= subject_keys
-            for option in program.get("ege_subject_options") or ()
+        options = program.get("ege_subject_options") or []
+        year_matches = ege_year is None or ege_year == program.get("ege_subjects_year")
+        source_options = [
+            {ege_subject_key(subject) for subject in option} for option in options
+        ]
+        if not source_options:
+            source_options = rule_subject_options(program, funding)
+            year_matches = bool(source_options) and ege_year in (None, 2026)
+        if (ege_year is not None or subject_keys is not None) and (
+            not year_matches or (subject_keys is not None and not source_options)
         ):
-            continue
+            if not include_unconfirmed:
+                continue
+            ege_match = "не подтверждено"
+        elif subject_keys is not None:
+            if not any(option <= subject_keys for option in source_options):
+                continue
+            ege_match = "совпадает"
+        else:
+            ege_match = "не проверялось"
 
         admissions = latest_admissions(program["admissions"], funding)
         if not admissions:
             continue
         if offset <= total < offset + limit:
-            programs.append(dict(program, admissions=admissions))
+            programs.append(
+                dict(
+                    program,
+                    admissions=admissions,
+                    ege_match=ege_match,
+                    display_name=program["program"] or f"Группа направлений: {program['direction']}",
+                    latest_tuition=cost_base(program, campaign),
+                    passing_scores=passing_scores_for(program, funding),
+                )
+            )
         total += 1
     return {"programs": programs, "total": total}
 
@@ -591,13 +699,21 @@ def calc_score(
     return result
 
 
+def competition_matches(rule, funding):
+    competition = rule.get("competition")
+    if funding is None or competition in (None, "Бюджет и платные места"):
+        return True
+    return competition == ("Бюджет" if funding == "budget" else "Платные места")
+
+
 @server.tool(
     structured_output=True,
     description=(
-        "Проверить набор предметов, минимальные баллы и ДВИ по пилотным "
-        "правилам 2026 года. Для СПбГУ укажите название программы, если их "
-        "несколько; для МЭИ данные относятся к очному обучению в Москве. "
-        "Неизвестные условия возвращаются как не подтверждённые."
+        "Проверить набор предметов, минимальные баллы и ДВИ по правилам 2026 "
+        "года для 59 вузов. Передайте название программы, если для кода их "
+        "несколько или пороги бюджета и платных мест различаются. Данные "
+        "относятся к очной форме головного вуза. Неизвестные условия "
+        "возвращаются как не подтверждённые."
     ),
 )
 @log_mcp_call
@@ -712,6 +828,7 @@ def check_eligibility(
         if alias
         and rule["university"] == alias["university"]
         and rule["program_code"] == program_code
+        and competition_matches(rule, funding)
     ]
     catalog_programs = [
         entry
@@ -735,26 +852,64 @@ def check_eligibility(
         ),
         None,
     )
+    if selected is None and program:
+        variants = {
+            rule["program"]: rule
+            for rule in rules_by_program
+            if normalize(rule["program"]).startswith(normalize(program))
+        }
+        if len(variants) == 1:
+            selected = next(iter(variants.values()))
     if selected is None:
         selected = universal
     same_sets = False
-    if selected is None and not program and catalog_names == names:
-        if len(catalog_names) == 1:
-            selected = rules_by_program[0]
-        elif rules_by_program and all(
+    if selected is None and not program and rules_by_program:
+        first = rules_by_program[0]
+        if len(names) == 1 or all(
             {
                 frozenset(ege_subject_key(subject) for subject in option["subjects"])
                 for option in rule["subject_sets"]
             }
             == {
                 frozenset(ege_subject_key(subject) for subject in option["subjects"])
-                for option in rules_by_program[0]["subject_sets"]
+                for option in first["subject_sets"]
             }
-            and rule["additional_exam"] == rules_by_program[0]["additional_exam"]
+            and rule["additional_exam"] == first["additional_exam"]
             for rule in rules_by_program[1:]
         ):
-            selected = rules_by_program[0]
-            same_sets = True
+            selected = first
+            same_sets = len(names) > 1
+    if selected is not None and selected["program"]:
+        exam_key = (
+            selected["additional_exam"]["required"],
+            selected["additional_exam"]["name"],
+        )
+        same_program = [
+            rule
+            for rule in candidates
+            if rule["program"] == selected["program"]
+            and (
+                rule["additional_exam"]["required"],
+                rule["additional_exam"]["name"],
+            )
+            == exam_key
+        ]
+        if len(same_program) > 1:
+            options = {}
+            for rule in same_program:
+                for option in rule["subject_sets"]:
+                    key = (
+                        tuple(option["subjects"]),
+                        tuple(sorted((option["minimums"] or {}).items())),
+                    )
+                    options.setdefault(key, option)
+            selected = dict(
+                selected,
+                subject_sets=list(options.values()),
+                sources=[
+                    source for rule in same_program for source in rule["sources"]
+                ],
+            )
     if selected is None:
         sources = []
         if candidates:
@@ -769,11 +924,17 @@ def check_eligibility(
             document = f"data/corpus/raw/{alias['chunk']} — Правила приёма 2026.pdf"
             if (CATALOG_PATH.parents[2] / document).is_file():
                 sources = [{"document": document, "page": None, "quote": None}]
-        reason = (
-            "набор предметов зависит от программы"
-            if candidates and not program
-            else "правила не подтверждены"
-        )
+        if rules_by_program and not program:
+            reason = "набор предметов зависит от программы"
+        elif not candidates and any(
+            alias
+            and rule["university"] == alias["university"]
+            and rule["program_code"] == program_code
+            for rule in rules
+        ):
+            reason = "правила для выбранного конкурса не подтверждены"
+        else:
+            reason = "правила не подтверждены"
         result = {
             "status": "не подтверждено",
             "reason": reason,
@@ -782,8 +943,8 @@ def check_eligibility(
             "checks": [],
             "sources": sources,
         }
-        if catalog_names or names:
-            result["programs"] = sorted(catalog_names or names)
+        if names or catalog_names:
+            result["programs"] = sorted(names or catalog_names)
         return result
 
     sources = selected["sources"] + [
@@ -796,6 +957,7 @@ def check_eligibility(
         <= score_keys.keys()
     ]
     checks = []
+    option = None
     if not matching:
         checks.append(
             {
@@ -806,35 +968,60 @@ def check_eligibility(
             }
         )
     else:
+        best_weight = None
+        best_checks = []
+        for candidate_option in matching:
+            option_checks = []
+            for subject in candidate_option["subjects"]:
+                minimum = (candidate_option["minimums"] or {}).get(subject)
+                actual = score_keys[ege_subject_key(subject)]
+                if minimum is None:
+                    status, detail = (
+                        "unknown",
+                        f"{subject}: минимум не подтверждён, балл {actual}",
+                    )
+                elif actual < minimum:
+                    status, detail = "fail", f"{subject}: балл {actual}, минимум {minimum}"
+                else:
+                    status, detail = "ok", f"{subject}: балл {actual}, минимум {minimum}"
+                option_checks.append(
+                    {
+                        "condition": f"минимум: {subject}",
+                        "status": status,
+                        "detail": detail,
+                        "sources": sources,
+                    }
+                )
+            if selected.get("minimum_total") is not None:
+                total = sum(
+                    score_keys[ege_subject_key(subject)]
+                    for subject in candidate_option["subjects"]
+                )
+                minimum = selected["minimum_total"]
+                option_checks.append(
+                    {
+                        "condition": "минимальная сумма баллов",
+                        "status": "ok" if total >= minimum else "fail",
+                        "detail": f"сумма баллов {total}, минимум {minimum}",
+                        "sources": sources,
+                    }
+                )
+            statuses = {item["status"] for item in option_checks}
+            weight = 2 if "fail" in statuses else 1 if "unknown" in statuses else 0
+            if best_weight is None or weight < best_weight:
+                option, best_weight = candidate_option, weight
+                best_checks = option_checks
+            if best_weight == 0:
+                break
         checks.append(
             {
                 "condition": "набор предметов",
                 "status": "ok",
-                "detail": ", ".join(matching[0]["subjects"]),
+                "detail": ", ".join(option["subjects"]),
                 "sources": sources,
             }
         )
-        option = matching[0]
-        for subject in option["subjects"]:
-            minimum = (option["minimums"] or {}).get(subject)
-            actual = score_keys[ege_subject_key(subject)]
-            if minimum is None:
-                status, detail = (
-                    "unknown",
-                    f"{subject}: минимум не подтверждён, балл {actual}",
-                )
-            elif actual < minimum:
-                status, detail = "fail", f"{subject}: балл {actual}, минимум {minimum}"
-            else:
-                status, detail = "ok", f"{subject}: балл {actual}, минимум {minimum}"
-            checks.append(
-                {
-                    "condition": f"минимум: {subject}",
-                    "status": status,
-                    "detail": detail,
-                    "sources": sources,
-                }
-            )
+        checks.extend(best_checks)
     if selected["additional_exam"]["required"]:
         if additional_exam_passed is None:
             status, detail = "unknown", "Требуется ДВИ, результат не указан"
@@ -856,13 +1043,22 @@ def check_eligibility(
     result = {
         "status": status,
         "reason": reason,
-        "matched_set": matching[0]["subjects"] if matching else [],
-        "matched_sets": [option["subjects"] for option in matching],
+        "matched_set": option["subjects"] if option else [],
+        "matched_sets": [item["subjects"] for item in matching],
         "checks": checks,
         "sources": sources,
     }
     if same_sets:
         result["same_sets_for_all_programs"] = True
+    if selected["program"]:
+        result["program"] = selected["program"]
+    caveats = list(caveats)
+    if selected.get("competition") is None:
+        caveats.append(
+            "Конкурс не указан в источнике: наличие мест на выбранном конкурсе требует проверки"
+        )
+    if caveats:
+        result["caveats"] = caveats
     if replacement:
         result["admission_basis"] = admission_basis
         result["right_sources"] = right_sources
@@ -891,9 +1087,37 @@ def cost_base(entry, campaign):
     }
 
 
+@cache
+def read_fees():
+    return json.loads(FEES_PATH.read_bytes())
+
+
+def fee_records(university, program_code, program):
+    rows = [
+        row
+        for row in read_fees()
+        if row["university"] == university and row["program_code"] == program_code
+    ]
+    if program:
+        exact = [
+            row for row in rows if normalize(row["program"]) == normalize(program)
+        ]
+        if exact:
+            return exact
+        rows = [
+            row
+            for row in rows
+            if normalize(row["program"]).startswith(normalize(program))
+        ]
+    return rows
+
+
 @server.tool(
     structured_output=True,
-    description="Показать найденную стоимость обучения и явно отделить историческую цену.",
+    description=(
+        "Показать стоимость обучения 2026 года по официальному тарифу вуза "
+        "и явно отделить историческую цену."
+    ),
 )
 @log_mcp_call
 def estimate_cost(
@@ -925,22 +1149,49 @@ def estimate_cost(
         ),
         None,
     )
-    if not alias or alias["short"] not in {"СПбГУ", "НИУ МЭИ"}:
-        result["reason"] = "вуз не входит в пилот расчёта стоимости"
+    if not alias:
+        result["reason"] = "вуз не найден в каталоге"
+        return result
+    fees = fee_records(alias["university"], program_code, program)
+    if len(fees) > 1 and len({fee["amount_rub_per_year"] for fee in fees}) == 1:
+        fees = fees[:1]
+    if len(fees) > 1:
+        result["reason"] = "тариф зависит от факультета: уточните программу"
+        result["options"] = [
+            {
+                "section": fee["source"].get("section"),
+                "amount_rub_per_year": fee["amount_rub_per_year"],
+                "source": fee["source"]["url"],
+            }
+            for fee in fees
+        ]
         return result
     matching = [
         entry
         for entry in read_catalog()
-        if alias
-        and entry["university"] == alias["university"]
+        if entry["university"] == alias["university"]
         and entry.get("program_code") == program_code
         and (program is None or entry["program"] == program)
     ]
-    if len(matching) != 1:
-        result["reason"] = "запись каталога не определена однозначно"
-        return result
-    entry = matching[0]
-    base = cost_base(entry, campaign)
+    entry = matching[0] if len(matching) == 1 else None
+    fee_source = None
+    if fees:
+        fee = fees[0]
+        base = {
+            "year": fee["year"],
+            "amount_rub_per_year": fee["amount_rub_per_year"],
+            "source": fee["source"]["url"],
+            "granularity": "program",
+            "basis": "current" if fee["year"] == campaign else "historical",
+        }
+        fee_source = {"document": fee["source"]["url"], **fee["source"]}
+    else:
+        base = cost_base(entry, campaign) if entry else None
+        if base is None and any(
+            row["university"] == alias["university"] for row in read_fees()
+        ):
+            result["reason"] = "тариф 2026 года для программы не подтверждён"
+    program_name = program or (entry["program"] if entry else None)
     rules = json.loads(COST_RULES_PATH.read_bytes())
     eligible = []
     requested_rules = []
@@ -949,10 +1200,10 @@ def estimate_cost(
             (
                 item for item in rules
                 if item["code"] == benefit.get("code")
-                and item["university"] == entry["university"]
+                and item["university"] == alias["university"]
                 and item["campaign"] == campaign
                 and item["program_code"] == program_code
-                and item["program"] in (None, entry["program"])
+                and item["program"] in (None, program_name)
             ),
             None,
         )
@@ -985,10 +1236,15 @@ def estimate_cost(
         result["reason"] = "льготы несовместимы"
     if base:
         result["base"] = base
-        result["sources"].append({"url": base["source"]})
+        result["sources"].append(fee_source or {"url": base["source"]})
         if base["year"] == campaign and not result["incompatible"]:
             result["total"] = base["amount_rub_per_year"]
-            result["reason"] = "скидки и гранты не подтверждены"
+            if benefits:
+                result["reason"] = "скидки и гранты не подтверждены"
+            else:
+                result["status"] = "ok"
+                result["reason"] = "стоимость подтверждена по тарифу 2026 года"
+                result["caveats"] = []
             if len(eligible) == 1:
                 rule = eligible[0]
                 amount = rule["amount"]
