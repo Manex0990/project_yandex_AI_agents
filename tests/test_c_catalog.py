@@ -169,18 +169,37 @@ def test_catalog_tools_over_stdio():
                 "find_programs", {"direction": "01.03.01", "limit": 1}
             )
             assert first.structured_content == expected
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 1
             record = json.loads(lines[0])
             assert record["tool"] == "find_programs" and record["outcome"] == "ok"
-            assert set(record) == {"caller", "tool", "parameters", "time", "duration_ms", "outcome"}
+            assert set(record) == {
+                "caller",
+                "tool",
+                "parameters",
+                "time",
+                "duration_ms",
+                "outcome",
+            }
             failed = await session.call_tool("find_programs", {"limit": 0})
             assert failed.is_error
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 2 and json.loads(lines[-1])["outcome"] == "error"
             invalid = await session.call_tool("find_programs", {"limit": "не число"})
             assert invalid.is_error
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 3 and json.loads(lines[-1])["outcome"] == "error"
             assert "не число" not in lines[-1]
 
@@ -231,18 +250,39 @@ def test_catalog_tools_over_stdio():
             assert not route_score.is_error
             assert route_score.structured_content["route"] == "general"
 
-            before_cost = len(Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines())
+            before_cost = len(
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             cost = await session.call_tool(
                 "estimate_cost",
-                {"university": "СПбГУ", "program_code": "46.03.01", "program": "Археология"},
+                {
+                    "university": "СПбГУ",
+                    "program_code": "46.03.01",
+                    "program": "Археология",
+                },
             )
             assert not cost.is_error
             assert cost.structured_content["status"] == "не подтверждено"
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
-            assert len(lines) == before_cost + 1 and json.loads(lines[-1])["outcome"] == "refusal"
-            assert {"base", "applied", "conditional", "incompatible", "total", "sources", "caveats"} <= set(
-                cost.structured_content
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
             )
+            assert (
+                len(lines) == before_cost + 1
+                and json.loads(lines[-1])["outcome"] == "refusal"
+            )
+            assert {
+                "base",
+                "applied",
+                "conditional",
+                "incompatible",
+                "total",
+                "sources",
+                "caveats",
+            } <= set(cost.structured_content)
 
             eligibility = await session.call_tool(
                 "check_eligibility",
@@ -482,7 +522,9 @@ def test_check_eligibility_profile_mismatch():
         "СПбГУ",
         "38.03.01",
         {"Математика": 80, "География": 70, "Русский язык": 85},
-        program="Экономика (с углубленным изучением экономики Китая и китайского языка)",
+        program=(
+            "Экономика (с углубленным изучением экономики Китая и китайского языка)"
+        ),
     )
     assert result["status"] == "не допущен"
 
@@ -874,7 +916,8 @@ def test_cost_base_marks_real_historical_price():
     from app.mcp_server import cost_base, read_catalog
 
     entry = next(
-        item for item in read_catalog()
+        item
+        for item in read_catalog()
         if item["university"] == "Санкт-Петербургский государственный университет"
         and cost_base(item, 2026) is not None
     )
@@ -904,7 +947,10 @@ def test_mcp_log_has_no_input(tmp_path, monkeypatch):
     assert entries[0]["parameters"] == ["university", "ege_scores", "achievements"]
     assert entries[2]["parameters"] == ["limit"]
     text = log_path.read_text(encoding="utf-8")
-    assert all(value not in text for value in ("secret_input", "secret_test_key", "МГУ", "Математика"))
+    assert all(
+        value not in text
+        for value in ("secret_input", "secret_test_key", "МГУ", "Математика")
+    )
 
 
 def test_log_all_tools_and_nested_call(tmp_path, monkeypatch):
@@ -919,17 +965,35 @@ def test_log_all_tools_and_nested_call(tmp_path, monkeypatch):
     mcp_server.rank_chances(None, None, [])
     mcp_server.estimate_cost("СПбГУ", "46.03.01", "Археология")
     mcp_server.calc_score(
-        "СПбГУ", {}, admission_basis="bvi", program_code="01.03.02",
+        "СПбГУ",
+        {},
+        admission_basis="bvi",
+        program_code="01.03.02",
         program="Современное программирование",
-        olympiad={"kind": "vseros", "stage": "заключительный", "profile": "Математика",
-                  "diploma": "winner", "olympiad_year": 2023},
+        olympiad={
+            "kind": "vseros",
+            "stage": "заключительный",
+            "profile": "Математика",
+            "diploma": "winner",
+            "olympiad_year": 2023,
+        },
     )
-    entries = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert [entry["tool"] for entry in entries] == [
-        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
-        "rank_chances", "estimate_cost", "calc_score",
+    entries = [
+        json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
     ]
-    assert all(entry["caller"] == "неизвестен" and entry["duration_ms"] >= 0 for entry in entries)
+    assert [entry["tool"] for entry in entries] == [
+        "find_programs",
+        "calc_score",
+        "check_eligibility",
+        "check_special_rights",
+        "rank_chances",
+        "estimate_cost",
+        "calc_score",
+    ]
+    assert all(
+        entry["caller"] == "неизвестен" and entry["duration_ms"] >= 0
+        for entry in entries
+    )
 
 
 def test_logging_failure_does_not_change_answer(tmp_path, monkeypatch):
@@ -1006,7 +1070,10 @@ def test_bvi_diploma_is_not_counted_as_achievement():
         route="bvi",
         olympiad={
             "kind": "list",
-            "olympiad": "Олимпиада школьников Санкт-Петербургского государственного университета",
+            "olympiad": (
+                "Олимпиада школьников "
+                "Санкт-Петербургского государственного университета"
+            ),
             "profile": "Математика",
             "level": "I",
             "diploma": "winner",
@@ -1033,7 +1100,10 @@ def test_eligibility_uses_confirmed_olympiad_right():
     args = {
         "university": "СПбГУ",
         "program_code": "01.03.02",
-        "program": "Современное программирование (с дополнительной квалификацией «Программист»)",
+        "program": (
+            "Современное программирование "
+            "(с дополнительной квалификацией «Программист»)"
+        ),
         "olympiad": olympiad,
     }
     bvi = check_eligibility(**args, scores={}, admission_basis="bvi")

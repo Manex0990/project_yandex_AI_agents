@@ -11,4 +11,3 @@ def sanitize(text):
     дословно — санитайзер экранирует, а не переписывает смысл.
     """
     return "\n".join(DATA_PREFIX + line for line in text.splitlines())
-

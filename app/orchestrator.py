@@ -104,7 +104,16 @@ def validate_exchange(text):
 
 
 def _mcp_call(tool, arguments):
-    """Вызов инструмента MCP-сервера через stdio-клиент (ТЗ 3-1, D-35)."""
+    """Одиночный вызов инструмента MCP-сервера через stdio-клиент (ТЗ 3-1, D-35)."""
+    return _mcp_calls([(tool, arguments)])[0]
+
+
+def _mcp_calls(items):
+    """Пакет вызовов инструментов одной stdio-сессией (D-36): процесс на серию.
+
+    items — пары (инструмент, аргументы). Ошибка одного вызова не рушит
+    остальные: на его месте — словарь с ключом «__error__» и текстом ошибки.
+    """
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -121,57 +130,84 @@ def _mcp_call(tool, arguments):
             ClientSession(read, write) as session,
         ):
             await session.initialize()
-            answer = await session.call_tool(tool, arguments)
-            if answer.is_error:
-                raise RuntimeError(answer.content[0].text)
-            return answer.structured_content
+            answers = []
+            for tool, arguments in items:
+                answer = await session.call_tool(tool, arguments)
+                if answer.is_error:
+                    answers.append({"__error__": answer.content[0].text})
+                else:
+                    answers.append(answer.structured_content)
+            return answers
 
     return asyncio.run(call())
 
 
-def _find_programs(subjects=None, budget=None, city=None, direction=None):
+def _find_programs(subjects=None, budget=None, city=None, direction=None, limit=None):
     """Инструмент find_programs: подбор программ по фильтрам (B2.2, stdio).
 
     Реализация — MCP-сервер Александра (app/mcp_server.py): портфельный
     бюджет отображается на funding, таймаут — MCP_TIMEOUT_SEC (D-35).
+    limit=100 в маршрутах (D-36): без него первые 20 записей каталога
+    приходятся на один вуз и подбор вырождается в одну карточку.
     """
     funding = None if budget is None else ("budget" if budget else "paid")
     try:
-        return _mcp_call(
-            "find_programs",
-            {
-                "ege_subjects": subjects,
-                "city": city,
-                "funding": funding,
-                "direction": direction,
-            },
-        )
+        arguments = {
+            "ege_subjects": subjects,
+            "city": city,
+            "funding": funding,
+            "direction": direction,
+        }
+        if limit is not None:
+            arguments["limit"] = limit
+        return _mcp_call("find_programs", arguments)
     except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
         return f"СБОЙ ИНСТРУМЕНТА find_programs: {error}"
 
 
 def _calc_score(university, ege_scores, achievements=None, year=2026, funding="budget"):
     """Инструмент calc_score: сумма баллов с достижениями по корпусу (B2.3, stdio)."""
+    job = {
+        "university": university,
+        "ege_scores": ege_scores,
+        "achievements": achievements,
+        "year": year,
+        "funding": funding,
+    }
+    return _calc_score_batch([job])[0]
+
+
+def _unknown_score(job, message):
+    """Неопределённый результат расчёта: сбой инструмента не выдумывает баллы."""
+    return {
+        "status": "unknown",
+        "message": message,
+        "university": job.get("university"),
+        "total_score": None,
+        "breakdown": [],
+        "unconfirmed_achievements": list(job.get("achievements") or ()),
+    }
+
+
+def _calc_score_batch(jobs):
+    """calc_score для серии программ одной сессией MCP (D-36).
+
+    jobs — список аргументов calc_score. Сбой одного расчёта даёт
+    unknown-результат на его месте, остальные не страдают (ТЗ 3-7).
+    """
     try:
-        return _mcp_call(
-            "calc_score",
-            {
-                "university": university,
-                "ege_scores": ege_scores,
-                "achievements": achievements,
-                "year": year,
-                "funding": funding,
-            },
-        )
+        answers = _mcp_calls([("calc_score", job) for job in jobs])
     except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
-        return {
-            "status": "unknown",
-            "message": f"сбой инструмента calc_score: {error}",
-            "university": university,
-            "total_score": None,
-            "breakdown": [],
-            "unconfirmed_achievements": list(achievements or ()),
-        }
+        message = f"сбой инструмента calc_score: {error}"
+        yield from (_unknown_score(job, message) for job in jobs)
+        return
+    for job, answer in zip(jobs, answers):
+        if "__error__" in answer:
+            yield _unknown_score(
+                job, f"сбой инструмента calc_score: {answer['__error__']}"
+            )
+        else:
+            yield answer
 
 
 _corpus = None
@@ -210,7 +246,9 @@ def _corpus_block(programs, year=2026):
     for name in universities[:3]:
         alias = next((item for item in aliases if item["university"] == name), None)
         corpus_name = alias["chunk"] if alias and alias.get("chunk") else name
-        first = next(program for program in programs if program.get("university") == name)
+        first = next(
+            program for program in programs if program.get("university") == name
+        )
         query = (
             f"Поступление в {corpus_name} на программу «{first.get('program')}» "
             "в 2026 году: предметы ЕГЭ, минимальные баллы, условия приёма"
@@ -311,7 +349,9 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
     Максимум MAX_ROUNDS раундов, лимит вызовов на агента — MAX_STEPS,
     таймауты — в провайдере и MCP-клиенте. Превышение лимита или невалидный
     ответ — контролируемое завершение с пометкой, а не падение прогона.
-    Возвращает: rounds_used, stop_reason, total_tokens.
+    Возвращает: rounds_used, stop_reason, total_tokens и стык с вебом (ТЗ 3-1):
+    reply — пересобранный список программ (programs.md), sources — цитаты
+    Юриста «вуз → документ → страница» из замечаний.
     """
     if portfolio is not None:
         portfolio_text = json.dumps(portfolio, ensure_ascii=False)
@@ -385,10 +425,14 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
             stop_reason = "no_claims"
             break
 
+    remarks = CITATION_RE.findall(remarks_text) if remarks_text else []
+    citations = [line.split(": ", 1)[0] for line in remarks]
     return {
         "rounds_used": rounds_used,
         "stop_reason": stop_reason,
         "total_tokens": total_tokens,
+        "reply": programs_text,
+        "sources": citations[:5],
     }
 
 
@@ -438,7 +482,7 @@ def _admission_option(
     """Собирает вариант поступления для веба (SCHEMA.md, раздел 9)."""
     program = program or {}
     return {
-        "program": program.get("program"),
+        "program": program.get("program") or program.get("direction"),
         "university": university or program.get("university"),
         "competition": competition,
         "campaign": profile.get("campaign", ""),
@@ -484,7 +528,12 @@ def admission_routes(intent, profile, universities=None):
     options = []
 
     def candidates(funding=None, with_subjects=True):
-        """find_programs по городам и направлениям; дубли — конфликт источников (ТЗ 3-7)."""
+        """find_programs по городам/направлениям; дубли — конфликт источников (ТЗ 3-7).
+
+        Ключ повтора — вуз + направление + программа: у укрупнённых групп
+        program=None, и без направления разные направления вуза схлопываются
+        в одну карточку.
+        """
         calls.append("find_programs")
         subjects = (list(ege_scores) or None) if with_subjects else None
         cities = profile.get("cities") or [profile.get("city")]
@@ -498,6 +547,7 @@ def admission_routes(intent, profile, universities=None):
                     budget=budget_by_funding.get(funding),
                     city=city,
                     direction=direction,
+                    limit=100,
                 )
                 if isinstance(answer, dict):
                     programs.extend(answer.get("programs", []))
@@ -507,7 +557,11 @@ def admission_routes(intent, profile, universities=None):
         conflicts = set()
         seen = {}
         for program in programs:
-            key = (program.get("university"), program.get("program"))
+            key = (
+                program.get("university"),
+                program.get("program"),
+                program.get("direction"),
+            )
             source = program.get("source")
             if key in seen:
                 if source and seen[key].get("source") != source:
@@ -528,14 +582,20 @@ def admission_routes(intent, profile, universities=None):
                     "источник отсутствует — вариант пропущен (пробел покрытия)"
                 )
         kept = [
-            program for program in kept if program.get("source") or program.get("sources")
+            program
+            for program in kept
+            if program.get("source") or program.get("sources")
         ]
         return kept, conflicts
 
     if intent == "bvi":
         kept, conflicts = candidates(with_subjects=False)
         for program in kept:
-            key = (program.get("university"), program.get("program"))
+            key = (
+                program.get("university"),
+                program.get("program"),
+                program.get("direction"),
+            )
             sources = program.get("sources") or [program.get("source")]
             state = "unknown" if key in conflicts else "conditional"
             conditions = (
@@ -567,19 +627,34 @@ def admission_routes(intent, profile, universities=None):
         notices.append(
             "rank_chances ещё не реализован — ранжирование подключается позже"
         )
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [
+            item.lower() for item in profile.get("funding_preferences") or ()
+        ]
         pay_online = "paid" in preferences
         if not pay_online:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences"
+            )
         kept, conflicts = candidates(funding=None)
-        for program in kept:
-            key = (program.get("university"), program.get("program"))
+        jobs = [
+            {
+                "university": program.get("university"),
+                "ege_scores": ege_scores,
+                "achievements": achievements,
+                "funding": "budget",
+            }
+            for program in kept
+        ]
+        scores = list(_calc_score_batch(jobs))
+        calls.extend(["calc_score"] * len(kept))
+        for program, score in zip(kept, scores):
+            key = (
+                program.get("university"),
+                program.get("program"),
+                program.get("direction"),
+            )
             conflicted = key in conflicts
             sources = program.get("sources") or [program.get("source")]
-            score = _calc_score(
-                program.get("university"), ege_scores, achievements, funding="budget"
-            )
-            calls.append("calc_score")
             prefix = ""
             state = "conditional"
             if conflicted:
@@ -676,39 +751,60 @@ def admission_routes(intent, profile, universities=None):
                         [program.get("source")],
                     )
                 )
+        jobs = []
+        pairs = []
         for program in kept:
-            key = (program.get("university"), program.get("program"))
+            for exam in exams:
+                pairs.append((program, exam))
+                jobs.append(
+                    {
+                        "university": program.get("university"),
+                        "ege_scores": {**ege_scores, exam: 100},
+                        "achievements": achievements,
+                        "funding": "budget",
+                    }
+                )
+        scores = list(_calc_score_batch(jobs))
+        calls.extend(["calc_score"] * len(jobs))
+        for (program, exam), score in zip(pairs, scores):
+            key = (
+                program.get("university"),
+                program.get("program"),
+                program.get("direction"),
+            )
             conflicted = key in conflicts
             sources = program.get("sources") or [program.get("source")]
-            for exam in exams:
-                ege_with_100 = {**ege_scores, exam: 100}
-                score = _calc_score(
-                    program.get("university"), ege_with_100, achievements, funding="budget"
+            state = "unknown" if conflicted else "conditional"
+            conditions = f"право на 100 баллов по испытанию «{exam}»"
+            if conflicted:
+                conditions = "конфликт источников — обе ссылки сохранены; " + conditions
+            options.append(
+                _admission_option(
+                    program,
+                    f"право на 100 баллов ({exam})",
+                    profile,
+                    state,
+                    conditions + "; требует подтверждения дипломом",
+                    sources,
+                    score={
+                        "total": score.get("total_score"),
+                        "breakdown": score.get("breakdown"),
+                    },
                 )
-                calls.append("calc_score")
-                state = "unknown" if conflicted else "conditional"
-                conditions = f"право на 100 баллов по испытанию «{exam}»"
-                if conflicted:
-                    conditions = "конфликт источников — обе ссылки сохранены; " + conditions
-                options.append(
-                    _admission_option(
-                        program,
-                        f"право на 100 баллов ({exam})",
-                        profile,
-                        state,
-                        conditions + "; требует подтверждения дипломом",
-                        sources,
-                        score={
-                            "total": score.get("total_score"),
-                            "breakdown": score.get("breakdown"),
-                        },
-                    )
-                )
+            )
 
     if intent == "narrow_achievements":
-        for university in universities or ():
-            calls.append("calc_score")
-            score = _calc_score(university, ege_scores, achievements)
+        jobs = [
+            {
+                "university": university,
+                "ege_scores": ege_scores,
+                "achievements": achievements,
+            }
+            for university in universities or ()
+        ]
+        scores = list(_calc_score_batch(jobs))
+        calls.extend(["calc_score"] * len(jobs))
+        for university, score in zip(universities or (), scores):
             state = "confirmed" if score.get("status") == "ok" else "unknown"
             if score.get("status") != "ok":
                 notices.append(f"calc_score ({university}): {score.get('message')}")
@@ -736,13 +832,21 @@ def admission_routes(intent, profile, universities=None):
             notices.append("укажите вузы для расчёта ИД (universities)")
 
     if intent == "paid":
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [
+            item.lower() for item in profile.get("funding_preferences") or ()
+        ]
         if "paid" not in preferences:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences"
+            )
         kept, conflicts = candidates(funding="paid")
         for program in kept:
             calls.append("cost")
-            key = (program.get("university"), program.get("program"))
+            key = (
+                program.get("university"),
+                program.get("program"),
+                program.get("direction"),
+            )
             sources = program.get("sources") or [program.get("source")]
             state = "unknown" if key in conflicts else "conditional"
             options.append(
@@ -765,4 +869,3 @@ def admission_routes(intent, profile, universities=None):
         "options": options,
         "notice": notices,
     }
-

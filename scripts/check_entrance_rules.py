@@ -81,7 +81,8 @@ def main():
                         rf"{re.escape(name)}\s*[-–—]\s*{minimum}\b", quote
                     ):
                         errors.append(
-                            f"{label}: минимум {subject} {minimum} не подтверждён цитатой"
+                            f"{label}: минимум {subject} {minimum} "
+                            "не подтверждён цитатой"
                         )
     for rule in rules:
         if rule["verification"] != "catalog":
@@ -101,7 +102,8 @@ def main():
         }
         if expected_programs != actual_programs:
             errors.append(
-                f"{rule['short']} {rule['program_code']}: представлены не все программы 2026 года"
+                f"{rule['short']} {rule['program_code']}: "
+                "представлены не все программы 2026 года"
             )
     errors = list(dict.fromkeys(errors))
     if errors:

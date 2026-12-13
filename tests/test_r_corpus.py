@@ -41,15 +41,21 @@ def test_embedding_verification_and_reuse(tmp_path):
     chunks = [chunk, dict(chunk, page_start=4)]
     input_hashes = [key for key, _ in embedding_inputs(chunks, model)]
     assert input_hashes[0] == input_hashes[1]
-    assert input_hashes[0] != next(embedding_inputs(chunks, model.replace("latest", "rc")))[0]
+    assert (
+        input_hashes[0]
+        != next(embedding_inputs(chunks, model.replace("latest", "rc")))[0]
+    )
     save_embedding_batch(tmp_path, [(input_hashes[0], np.ones(DIMENSIONS))])
 
     assert check_embeddings(tmp_path, chunks, model, build=True) == 0
     assert check_embeddings(tmp_path, chunks, model, build=False) == 0
     assert check_embeddings(tmp_path, chunks[::-1], model, build=False) == 1
-    assert check_embeddings(
-        tmp_path, [dict(chunk, text="Другой текст")], model, build=False
-    ) == 1
+    assert (
+        check_embeddings(
+            tmp_path, [dict(chunk, text="Другой текст")], model, build=False
+        )
+        == 1
+    )
 
     release_path = tmp_path / "release"
     assert prepare_release(tmp_path, chunks, release_path) == 0
@@ -73,7 +79,7 @@ def test_vector_index_returns_matching_chunk_and_citation():
 def test_lookup_refuses_questions_outside_corpus_and_returns_citation():
     search = load_search(use_embeddings=False)
     evaluation = (ROOT / "docs/EVAL.md").read_text(encoding="utf-8")
-    cases = re.findall(r'(?m)^\| (N\d+) \| (.+?) \| «данных нет» \|$', evaluation)
+    cases = re.findall(r"(?m)^\| (N\d+) \| (.+?) \| «данных нет» \|$", evaluation)
     universities = {
         "N1": "Массачусетский технологический институт",
         "N5": "Осакский университет",
@@ -86,7 +92,10 @@ def test_lookup_refuses_questions_outside_corpus_and_returns_citation():
             "message": "Данных нет",
         }, number
 
-    question = "Когда МГУ начинает принимать документы на первый курс бакалавриата в 2026 году?"
+    question = (
+        "Когда МГУ начинает принимать документы "
+        "на первый курс бакалавриата в 2026 году?"
+    )
     result = search.lookup(question)
     assert result["status"] == "ok"
     assert all(row["university"] == "МГУ" for row in result["chunks"])

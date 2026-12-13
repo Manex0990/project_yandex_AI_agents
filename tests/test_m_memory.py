@@ -93,7 +93,9 @@ def test_confirmed_write_logged(monkeypatch, tmp_path):
     monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
     monkeypatch.setattr(confirmations, "LOG_PATH", log)
     portfolio.write_portfolio(portfolio_example(), confirmed=True, actor="абитуриент")
-    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    records = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
     assert records == [
         {"who": "абитуриент", "when": records[0]["when"], "what": "write_portfolio"}
     ]
@@ -231,4 +233,3 @@ def test_m15_profile_extended_between_messages(monkeypatch, tmp_path):
     # запись без подтверждения отклоняется
     with pytest.raises(ConfirmationRequired):
         portfolio.update_portfolio_fields({"campaign": "приём 2028"})
-

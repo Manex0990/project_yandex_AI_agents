@@ -9,6 +9,7 @@ def create_app():
 
     # Загрузка конфигурации из .env
     from dotenv import load_dotenv
+
     load_dotenv()
 
     _default_key = "dev-secret-key"

@@ -2,7 +2,7 @@ import json
 import os
 import warnings
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import cache, wraps
 from inspect import signature
 from pathlib import Path
@@ -194,11 +194,16 @@ def latest_admissions(admissions, funding):
 
 def mcp_outcome(result):
     if result.get("status") in {
-        "не подтверждено", "не допущен", "права нет",
-        "coefficient_unconfirmed", "route_unconfirmed",
+        "не подтверждено",
+        "не допущен",
+        "права нет",
+        "coefficient_unconfirmed",
+        "route_unconfirmed",
     }:
         return "refusal"
-    if result.get("results") and all(item.get("status") == "no_category" for item in result["results"]):
+    if result.get("results") and all(
+        item.get("status") == "no_category" for item in result["results"]
+    ):
         return "refusal"
     return "ok"
 
@@ -213,7 +218,7 @@ def write_mcp_log(tool, parameters, started, outcome):
                         "caller": "неизвестен",
                         "tool": tool,
                         "parameters": parameters,
-                        "time": datetime.now(timezone.utc).isoformat(),
+                        "time": datetime.now(UTC).isoformat(),
                         "duration_ms": round((perf_counter() - started) * 1000, 3),
                         "outcome": outcome,
                     },
@@ -244,7 +249,11 @@ def log_mcp_call(function):
             return result
         finally:
             MCP_CALL_ACTIVE.reset(token)
-            names = [name for index, name in enumerate(parameters) if index < len(args) or name in kwargs]
+            names = [
+                name
+                for index, name in enumerate(parameters)
+                if index < len(args) or name in kwargs
+            ]
             write_mcp_log(function.__name__, names, started, outcome)
 
     return logged
@@ -252,8 +261,12 @@ def log_mcp_call(function):
 
 async def log_mcp_request(ctx, call_next):
     tools = {
-        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
-        "rank_chances", "estimate_cost",
+        "find_programs",
+        "calc_score",
+        "check_eligibility",
+        "check_special_rights",
+        "rank_chances",
+        "estimate_cost",
     }
     params = ctx.params if isinstance(ctx.params, dict) else {}
     name = params.get("name")
@@ -267,7 +280,11 @@ async def log_mcp_request(ctx, call_next):
     token = MCP_CALL_ACTIVE.set(True)
     try:
         result = await call_next(ctx)
-        content = result.model_dump(by_alias=True) if hasattr(result, "model_dump") else result
+        content = (
+            result.model_dump(by_alias=True)
+            if hasattr(result, "model_dump")
+            else result
+        )
         if isinstance(content, dict) and not content.get("isError", False):
             outcome = mcp_outcome(content.get("structuredContent") or {})
         return result
@@ -893,7 +910,9 @@ def cost_base(entry, campaign):
 
 @server.tool(
     structured_output=True,
-    description="Показать найденную стоимость обучения и явно отделить историческую цену.",
+    description=(
+        "Показать найденную стоимость обучения и явно отделить историческую цену."
+    ),
 )
 @log_mcp_call
 def estimate_cost(
@@ -947,7 +966,8 @@ def estimate_cost(
     for benefit in benefits or []:
         rule = next(
             (
-                item for item in rules
+                item
+                for item in rules
                 if item["code"] == benefit.get("code")
                 and item["university"] == entry["university"]
                 and item["campaign"] == campaign
@@ -963,21 +983,35 @@ def estimate_cost(
         else:
             requested_rules.append(rule)
             result["sources"].append(rule["source"])
-            if benefit.get("conditions_confirmed") is True and all(
-                rule.get(field)
-                for field in ("conditions", "period", "continuation", "compatibility", "source")
-            ) and all(rule["source"].get(field) for field in ("document", "page", "quote")):
+            if (
+                benefit.get("conditions_confirmed") is True
+                and all(
+                    rule.get(field)
+                    for field in (
+                        "conditions",
+                        "period",
+                        "continuation",
+                        "compatibility",
+                        "source",
+                    )
+                )
+                and all(
+                    rule["source"].get(field) for field in ("document", "page", "quote")
+                )
+            ):
                 eligible.append(rule)
             else:
                 result["conditional"].append(
-                    {**rule, "reason": "условия получения или продления не подтверждены"}
+                    {
+                        **rule,
+                        "reason": "условия получения или продления не подтверждены",
+                    }
                 )
     for index, rule in enumerate(requested_rules):
         for other in requested_rules[index + 1 :]:
-            if (
-                other["code"] in rule.get("compatibility", {}).get("incompatible", [])
-                or rule["code"] in other.get("compatibility", {}).get("incompatible", [])
-            ):
+            if other["code"] in rule.get("compatibility", {}).get(
+                "incompatible", []
+            ) or rule["code"] in other.get("compatibility", {}).get("incompatible", []):
                 for item in (rule, other):
                     if item not in result["incompatible"]:
                         result["incompatible"].append(item)
@@ -1119,11 +1153,13 @@ def rank_chances(
                     delta = score - historical["average_score"]
                     threshold = 0.5 if score_basis == "ege_per_subject" else 5
                     caveats = [
-                        "Сопоставимость группы и состава испытаний подтверждена вызывающей стороной"
+                        "Сопоставимость группы и состава испытаний "
+                        "подтверждена вызывающей стороной"
                     ]
                     if matches[0]["granularity"] == "direction_group":
                         caveats.append(
-                            "Средний балл относится к укрупнённой группе, не к отдельной программе"
+                            "Средний балл относится к укрупнённой группе, "
+                            "не к отдельной программе"
                         )
                     result.update(
                         status="ok",
@@ -1444,10 +1480,16 @@ def check_special_rights(
                     {
                         "condition": "уровень олимпиады",
                         "status": "информационно",
-                        "detail": f"перечень № 521 относится к 2026/27; уровень диплома {olympiad_year} не подтверждён",
+                        "detail": (
+                            f"перечень № 521 относится к 2026/27; "
+                            f"уровень диплома {olympiad_year} не подтверждён"
+                        ),
                     }
                 )
-                caveat = "исторический уровень не подтверждён: в корпусе только перечень 2026/27"
+                caveat = (
+                    "исторический уровень не подтверждён: "
+                    "в корпусе только перечень 2026/27"
+                )
                 if caveat not in result["caveats"]:
                     result["caveats"].append(caveat)
             state = (

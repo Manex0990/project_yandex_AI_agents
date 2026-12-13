@@ -1,0 +1,6 @@
+{"caller": "неизвестен", "tool": "find_programs", "parameters": ["direction", "limit"], "time": "2026-12-13T09:38:03.541980+00:00", "duration_ms": 79.917, "outcome": "ok"}
+{"caller": "неизвестен", "tool": "find_programs", "parameters": ["direction", "limit"], "time": "2026-12-13T09:38:04.668891+00:00", "duration_ms": 83.019, "outcome": "ok"}
+{"caller": "неизвестен", "tool": "find_programs", "parameters": ["ege_subjects", "city", "funding", "direction"], "time": "2026-12-13T09:49:38.173167+00:00", "duration_ms": 80.615, "outcome": "ok"}
+{"caller": "неизвестен", "tool": "calc_score", "parameters": ["university", "ege_scores", "achievements", "year", "funding"], "time": "2026-12-13T09:49:39.251495+00:00", "duration_ms": 4.433, "outcome": "error"}
+{"caller": "неизвестен", "tool": "find_programs", "parameters": ["ege_subjects", "city", "funding", "direction"], "time": "2026-12-13T09:51:34.206686+00:00", "duration_ms": 80.068, "outcome": "ok"}
+{"caller": "неизвестен", "tool": "calc_score", "parameters": ["university", "ege_scores", "achievements", "year", "funding"], "time": "2026-12-13T09:51:35.319095+00:00", "duration_ms": 4.426, "outcome": "error"}

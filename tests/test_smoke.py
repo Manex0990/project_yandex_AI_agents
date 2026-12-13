@@ -3,9 +3,29 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app import create_app
+
+
+@pytest.fixture(autouse=True)
+def no_live_cycle(monkeypatch, tmp_path):
+    """Юнит-тесты веба не гоняют живой цикл и не пишут в боевую память (D-19)."""
+    from app.services import chats as chat_store
+
+    def fake_run_cycle(request_text, portfolio=None):
+        return {
+            "rounds_used": 1,
+            "stop_reason": "no_claims",
+            "total_tokens": 42,
+            "reply": "kind: programs\nround: 1\n\n## СПИСОК\n1. «Тест», Вуз — 227\n",
+            "sources": [],
+        }
+
+    monkeypatch.setattr("app.orchestrator.run_cycle", fake_run_cycle)
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
 
 
 def test_health():
@@ -40,10 +60,7 @@ def test_chat_send():
     app.config["TESTING"] = True
     client = app.test_client()
 
-    response = client.post(
-        "/chat/send",
-        json={"message": "Привет", "session_id": None}
-    )
+    response = client.post("/chat/send", json={"message": "Привет", "session_id": None})
     assert response.status_code == 200
     data = response.get_json()
     assert "reply" in data

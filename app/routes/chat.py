@@ -18,6 +18,28 @@ _STOP_MESSAGES = {
 }
 
 
+def _citation_items(citations):
+    """Цитаты «вуз → документ → страница» для UI: объекты источников.
+
+    В диалогах цитаты хранятся строками (SCHEMA.md, раздел 4), фронтенд
+    рендерит чипы из полей university / document / page.
+    """
+    items = []
+    for citation in citations or ():
+        head = str(citation).split(": ", 1)[0]
+        parts = [part.strip() for part in head.split("→")]
+        items.append(
+            {
+                "university": parts[0] if parts else "",
+                "document": parts[1] if len(parts) > 1 else "",
+                "page": parts[2] if len(parts) > 2 else "",
+                "snippet": str(citation),
+                "url": "",
+            }
+        )
+    return items
+
+
 def _sessions():
     """Диалоги для боковой панели: id и имя (SCHEMA.md, раздел 4)."""
     return [
@@ -53,18 +75,22 @@ def _get_or_create_session(session_id, title="Новый диалог"):
 def chat():
     """Страница чата."""
     session_id = request.args.get("session_id")
-    messages = []
+    view_messages = []
     sources = []
     if session_id:
         messages = _history(session_id)
         for msg in reversed(messages):
             if msg["role"] == "assistant":
-                sources = msg.get("sources", [])
+                sources = _citation_items(msg.get("sources") or [])
                 break
+        view_messages = [
+            {**msg, "sources": _citation_items(msg.get("sources") or [])}
+            for msg in messages
+        ]
 
     return render_template(
         "chat.html",
-        messages=messages,
+        messages=view_messages,
         sources=sources,
         session_id=session_id,
         sessions=_sessions(),
@@ -105,23 +131,22 @@ def chat_send():
                 reply = _STOP_MESSAGES.get(stop, "Подбор завершён.")
         sources = result.get("sources") or []
     except RuntimeError as exc:
-        reply = (
-            f"Модель недоступна: {exc}. "
-            "Настройте YANDEX_API_KEY в .env для работы."
-        )
+        reply = f"Модель недоступна: {exc}. Настройте YANDEX_API_KEY в .env для работы."
         sources = []
     except Exception as exc:
         reply = f"Ошибка оркестратора: {exc}"
         sources = []
 
-    # Сохраняем ответ ассистента
+    # Сохраняем ответ ассистента (источники — строки цитат, SCHEMA.md, раздел 4)
     chat_store.append_message(session_id, "assistant", reply, sources)
 
-    return jsonify({
-        "reply": reply,
-        "sources": sources,
-        "session_id": session_id,
-    })
+    return jsonify(
+        {
+            "reply": reply,
+            "sources": _citation_items(sources),
+            "session_id": session_id,
+        }
+    )
 
 
 @chat_bp.route("/chat/dialog/delete", methods=["POST"])

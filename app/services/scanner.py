@@ -28,4 +28,3 @@ def scan_text(text):
 def is_infected(text):
     """True, если в тексте найден хотя бы один паттерн инъекции."""
     return bool(scan_text(text))
-

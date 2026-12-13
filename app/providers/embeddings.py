@@ -53,7 +53,9 @@ def embed(api_key, payload):
             result = json.load(response)
     except HTTPError as error:
         if error.code in (429, 500, 502, 503, 504):
-            raise RetryableEmbeddingError(f"Yandex AI Studio вернул HTTP {error.code}") from None
+            raise RetryableEmbeddingError(
+                f"Yandex AI Studio вернул HTTP {error.code}"
+            ) from None
         raise EmbeddingError(f"Yandex AI Studio вернул HTTP {error.code}") from None
     except (URLError, TimeoutError, OSError) as error:
         reason = error.reason if isinstance(error, URLError) else error

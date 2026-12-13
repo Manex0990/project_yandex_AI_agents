@@ -9,6 +9,29 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app import create_app
 
+FAKE_CYCLE = {
+    "rounds_used": 1,
+    "stop_reason": "no_claims",
+    "total_tokens": 42,
+    "reply": (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "1. «Тестовая программа», Тестовый вуз — балл 227, шанс: средняя\n"
+    ),
+    "sources": ["СПбГУ → Правила приёма → с. 12"],
+}
+
+
+@pytest.fixture(autouse=True)
+def no_live_cycle(monkeypatch, tmp_path):
+    """Юнит-тесты веба не гоняют живой цикл и не пишут в боевую память (D-19)."""
+    from app.services import chats as chat_store
+
+    def fake_run_cycle(request_text, portfolio=None):
+        return dict(FAKE_CYCLE)
+
+    monkeypatch.setattr("app.orchestrator.run_cycle", fake_run_cycle)
+    monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
+
 
 @pytest.fixture
 def client():
@@ -207,8 +230,7 @@ def test_program_card_template_shows_no_data_for_unknown_category():
     from flask import Flask, render_template_string
 
     card_path = (
-        Path(__file__).resolve().parents[1]
-        / "app" / "templates" / "program_card.html"
+        Path(__file__).resolve().parents[1] / "app" / "templates" / "program_card.html"
     )
     template_text = card_path.read_text(encoding="utf-8")
 
@@ -227,9 +249,7 @@ def test_program_card_template_shows_no_data_for_unknown_category():
 
     app = Flask(__name__)
     with app.app_context():
-        html = render_template_string(
-            template_text, program=program, index=1
-        )
+        html = render_template_string(template_text, program=program, index=1)
     assert "Данных нет" in html
     assert "Амбициозная" not in html
     assert "Надёжная" not in html
@@ -269,23 +289,24 @@ def test_chat_service_add_and_get_messages(monkeypatch, tmp_path):
     assert messages[1]["sources"] == [citation]
 
 
-def test_chat_send_calls_orchestrator(client):
+def test_chat_send_calls_orchestrator(client, monkeypatch):
     """POST /chat/send вызывает run_cycle и возвращает ответ оркестратора."""
-    import sys
-
-    mock_result = {
-        "rounds_used": 2,
-        "stop_reason": "no_claims",
-        "total_tokens": 1234,
-    }
+    captured = {}
 
     def mock_run_cycle(request_text, portfolio=None):
-        return mock_result
+        captured["request"] = request_text
+        captured["portfolio"] = portfolio
+        return {
+            "rounds_used": 2,
+            "stop_reason": "no_claims",
+            "total_tokens": 1234,
+            "reply": (
+                "kind: programs\nround: 2\n\n## СПИСОК\n1. «Программа», Вуз — 227\n"
+            ),
+            "sources": [],
+        }
 
-    orchestrator = sys.modules.get("app.orchestrator")
-    if orchestrator is not None:
-        orchestrator.run_cycle = mock_run_cycle
-
+    monkeypatch.setattr("app.orchestrator.run_cycle", mock_run_cycle)
     response = client.post(
         "/chat/send",
         json={"message": "test orchestrator call", "session_id": None},
@@ -294,20 +315,17 @@ def test_chat_send_calls_orchestrator(client):
     data = response.get_json()
     assert "reply" in data
     assert "session_id" in data
-    assert "замечаний" in data["reply"]
+    assert captured["request"] == "test orchestrator call"
+    assert "Программа" in data["reply"]
 
 
-def test_chat_send_handles_orchestrator_error(client):
+def test_chat_send_handles_orchestrator_error(client, monkeypatch):
     """POST /chat/send возвращает понятное сообщение при сбое оркестратора."""
-    import sys
 
     def mock_run_cycle_fail(request_text, portfolio=None):
         raise RuntimeError("API недоступен")
 
-    orchestrator = sys.modules.get("app.orchestrator")
-    if orchestrator is not None:
-        orchestrator.run_cycle = mock_run_cycle_fail
-
+    monkeypatch.setattr("app.orchestrator.run_cycle", mock_run_cycle_fail)
     response = client.post(
         "/chat/send",
         json={"message": "test error", "session_id": None},
@@ -322,14 +340,18 @@ def test_chat_sessions_endpoint(client, monkeypatch):
     """GET /chat/sessions возвращает список диалогов из сервиса чатов."""
     from app.services import chats as chat_store
 
-    monkeypatch.setattr(chat_store, "list_dialogs", lambda: [
-        {
-            "id": "sess_1",
-            "name": "Тест",
-            "created_at": "2026-12-07T00:00:00+00:00",
-            "updated_at": "2026-12-07T00:00:00+00:00",
-        },
-    ])
+    monkeypatch.setattr(
+        chat_store,
+        "list_dialogs",
+        lambda: [
+            {
+                "id": "sess_1",
+                "name": "Тест",
+                "created_at": "2026-12-07T00:00:00+00:00",
+                "updated_at": "2026-12-07T00:00:00+00:00",
+            },
+        ],
+    )
 
     response = client.get("/chat/sessions")
     assert response.status_code == 200
@@ -349,7 +371,9 @@ def _valid_portfolio():
 
     path = (
         Path(__file__).resolve().parents[1]
-        / "tests" / "fixtures" / "portfolio_example.json"
+        / "tests"
+        / "fixtures"
+        / "portfolio_example.json"
     )
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -491,3 +515,124 @@ def test_chat_dialog_named_from_first_message(client):
     sessions = client.get("/chat/sessions").get_json()["sessions"]
     titles = {item["id"]: item["title"] for item in sessions}
     assert titles[session_id] == "Хочу на бюджет по информатике в СПбГУ"
+
+
+def test_chat_sources_are_object_views_of_citation_strings(client):
+    """API отдаёт источники объектами для чипов, в диалоге — строки (SCHEMA §4)."""
+    from app.services import chats as chat_store
+
+    data = client.post(
+        "/chat/send", json={"message": "Источники", "session_id": None}
+    ).get_json()
+    source = data["sources"][0]
+    assert source["university"] == "СПбГУ"
+    assert source["page"] == "с. 12"
+    session_id = data["session_id"]
+    stored = chat_store.read_dialog(session_id)["messages"][-1]["sources"]
+    assert stored == ["СПбГУ → Правила приёма → с. 12"], "в диалоге строка-цитата"
+
+
+def test_chat_page_renders_history_with_source_chips(client):
+    """GET /chat?session_id= показывает историю и чипы источников."""
+    session_id = client.post(
+        "/chat/send", json={"message": "Сохранить историю", "session_id": None}
+    ).get_json()["session_id"]
+    html = client.get(f"/chat?session_id={session_id}").get_data(as_text=True)
+    assert "Сохранить историю" in html
+    assert 'data-university="СПбГУ"' in html
+    assert 'data-page="с. 12"' in html
+
+
+def test_chat_send_unknown_session_starts_new_dialog(client):
+    """Незнакомый session_id не подставляется: создаётся новый диалог."""
+    response = client.post(
+        "/chat/send",
+        json={"message": "Новая сессия", "session_id": "несуществующий"},
+    )
+    session_id = response.get_json()["session_id"]
+    assert session_id != "несуществующий"
+    ids = {item["id"] for item in client.get("/chat/sessions").get_json()["sessions"]}
+    assert session_id in ids
+
+
+def test_chat_title_truncated_for_long_message(client):
+    """Длинное сообщение обрезается в имени диалога до ~48 символов с многоточием."""
+    message = (
+        "Очень длинное сообщение абитуриента про поступление "
+        "и подбор программ на бюджет"
+    )
+    session_id = client.post(
+        "/chat/send", json={"message": message, "session_id": None}
+    ).get_json()["session_id"]
+    sessions = client.get("/chat/sessions").get_json()["sessions"]
+    title = next(item["title"] for item in sessions if item["id"] == session_id)
+    assert len(title) < len(message)
+    assert title.endswith("…")
+
+
+def test_delete_dialog_missing_returns_404(client, monkeypatch):
+    """Удаление несуществующего диалога с флагом — 404 dialog_not_found."""
+    response = client.post(
+        "/chat/dialog/delete", json={"session_id": "нет такого", "confirmed": True}
+    )
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "dialog_not_found"
+
+
+def test_save_portfolio_invalid_data_returns_400(client, isolated_memory):
+    """W1.4: невалидный портфель с флагом — 400 и текст ошибки валидатора."""
+    response = client.post(
+        "/portfolio",
+        json={"portfolio": {"ege_scores": "не объект"}, "confirmed": True},
+    )
+    assert response.status_code == 400
+    assert "ege_scores" in response.get_json()["error"]
+
+
+def test_portfolio_page_shows_saved_profile(client, isolated_memory):
+    """GET /portfolio после сохранения показывает сохранённые значения."""
+    from app.services import portfolio
+
+    saved = _valid_portfolio()
+    saved["city"] = "Казань"
+    portfolio.write_portfolio(saved, confirmed=True)
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert "Казань" in html
+
+
+def test_programs_filtered_note_when_profile_matches_nothing(client, monkeypatch):
+    """W1.3: пустой подбор по фильтрам профиля — повтор без фильтров и пометка."""
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+    calls = []
+
+    def fake_routes(intent, profile, universities=None):
+        calls.append(dict(profile))
+        if profile:
+            return _live_response([])
+        return _live_response([_option()])
+
+    monkeypatch.setattr(orchestrator, "admission_routes", fake_routes)
+    monkeypatch.setattr(
+        "app.services.portfolio.read_portfolio",
+        lambda: {"city": "Осака", "direction": "информатика"},
+    )
+    html = client.get("/programs").get_data(as_text=True)
+    assert "совпадений не нашлось" in html
+    assert len(calls) == 2 and calls[0] and not calls[1]
+
+
+def test_programs_deduplicates_same_program_cards(client, monkeypatch):
+    """W1.3: дубли варианта (вуз, программа, конкурс) — одна карточка."""
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+    option = _option()
+    monkeypatch.setattr(
+        orchestrator,
+        "admission_routes",
+        lambda *args, **kwargs: _live_response([option, dict(option)]),
+    )
+    html = client.get("/programs").get_data(as_text=True)
+    assert html.count("Прикладная информатика") == 1

@@ -120,4 +120,3 @@ def delete_dialog(dialog_id, confirmed=False, actor="unknown"):
     confirmations.ensure_confirmed(confirmed, f"delete_dialog {dialog_id}")
     _dialog_path(dialog_id).unlink()
     confirmations.log_confirmation(actor, f"delete_dialog {dialog_id}")
-
