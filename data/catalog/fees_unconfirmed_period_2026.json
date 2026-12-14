@@ -1,0 +1,1154 @@
+[
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "41.03.01",
+  "program": "Китай и китайский язык",
+  "direction": "Зарубежное регионоведение",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "41.03.01 Зарубежное регионоведение, профиль «Китай и китайский язык» 5 3 1 1 0 19 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "41.03.05",
+  "program": "Международные отношения и внешняя политика",
+  "direction": "Международные отношения",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "41.03.05 Международные отношения, профиль «Международные отношения и внешняя политика» 5 3 1 1 0 24 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "46.03.01",
+  "program": "История России и всеобщая история",
+  "direction": "История",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "46.03.01 История, профиль «История России и всеобщая история» 15 11 2 2 0 24 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "46.03.02",
+  "program": "Документационное обеспечение управления и архивы в условиях цифровой трансформации",
+  "direction": "Документоведение и архивоведение",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "46.03.02 Документоведение и архивоведение, профиль «Документационное обеспечение управления и архивы в условиях цифровой трансформации» 19 15 2 2 0 10 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "46.03.03",
+  "program": "Этнокультурное наследие Центральной Азии",
+  "direction": "Антропология и этнология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "46.03.03 Антропология и этнология, профиль «Этнокультурное наследие Центральной Азии» 19 15 2 2 0 12 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "51.03.04",
+  "program": "Современные технологии хранения и презентации музейных ценностей",
+  "direction": "Музеология и охрана объектов культурного и природного наследия",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "51.03.04 Музеология и охрана объектов культурного и природного наследия, профиль «Современные технологии хранения и презентации музейных ценностей» 15 11 2 2 0 6 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "58.03.01",
+  "program": "Востоковедение (с изучением японского языка)",
+  "direction": "Востоковедение и африканистика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "58.03.01 Востоковедение и африканистика, профиль «Востоковедение (с изучением японского языка)» 4 2 1 1 0 15 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "58.03.01",
+  "program": "Лингвистическое обеспечение межгосударственных отношений (восточные языки)",
+  "direction": "Востоковедение и африканистика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "Востоковедение и африканистика, профиль «Лингвистическое обеспечение межгосударственных отношений (восточные языки)» 5 3 1 1 0 15 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.03",
+  "program": "Управление IT-проектами, ERP-системы и прикладное программирование",
+  "direction": "Прикладная информатика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "09.03.03 Прикладная информатика, профиль «Управление IT- проектами, ERP-системы и прикладное программирование» 50 36 5 5 4 3 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "23.03.01",
+  "program": "Транспортная логистика",
+  "direction": "Технология транспортных процессов",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 162000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "23.03.01 Технология транспортных процессов, профиль «Транспортная логистика» 15 11 2 2 0 15 162 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "27.03.03",
+  "program": "Системный анализ и управление экономическими системами",
+  "direction": "Системный анализ и управление",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 162000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "27.03.03 Системный анализ и управление, профиль «Системный анализ и управление экономическими системами» 15 11 2 2 0 8 162 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "38.03.01",
+  "program": "Финансы и бухгалтерский учет; Экономический анализ и управление рисками",
+  "direction": "Экономика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 190000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 1,
+   "section": null,
+   "quote": "38.03.01 Экономика, профиль «Финансы и бухгалтерский учет; Экономический анализ и управление рисками» 20 5 2 2 11 77 190 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "38.03.02",
+  "program": "Маркетинг и цифровые коммуникации",
+  "direction": "Менеджмент",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 190000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "38.03.02 Менеджмент, профиль «Маркетинг и цифровые коммуникации» 22 16 3 3 0 23 190 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "38.03.04",
+  "program": "Современная система государственного и муниципального управления",
+  "direction": "Государственное и муниципальное управление",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 190000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "38.03.04 Государственное и муниципальное управление, профиль «Современная система государственного и муниципального управления» 20 12 2 2 4 24 190 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "38.05.01",
+  "program": "Экономико-правовое обеспечение экономической безопасности",
+  "direction": "Экономическая безопасность",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 190000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "38.05.01 Экономическая безопасность, специализация «Экономико-правовое обеспечение экономической безопасности» 35 27 4 4 0 11 190 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "40.03.01",
+  "program": "Уголовно-правовой, Гражданско-правовой, Государственно-правовой",
+  "direction": "Юриспруденция",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 205000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "40.03.01 Юриспруденция, профиль «Уголовно-правовой, Гражданско-правовой, Государственно-правовой» 24 8 3 3 10 80 205 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "40.05.01",
+  "program": "Государственно-правовая",
+  "direction": "Правовое обеспечение национальной безопасности",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 209000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "40.05.01 Правовое обеспечение национальной безопасности, специализация «Государственно-правовая» 1 0 1 0 0 27 209 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "40.05.04",
+  "program": "Судебная деятельность",
+  "direction": "Судебная и прокурорская деятельность",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 209000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "40.05.04 Судебная и прокурорская деятельность, специализация «Судебная деятельность» 1 0 1 0 0 95 209 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "01.03.02",
+  "program": "Математическое и компьютерное моделирование в природных и индустриальных системах",
+  "direction": "Прикладная математика и информатика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 162000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "01.03.02 Прикладная математика и информатика, профиль «Математическое и компьютерное моделирование в природных и индустриальных системах» 20 15 2 2 1 15 162 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "02.03.01",
+  "program": "Компьютерные науки",
+  "direction": "Математика и компьютерные науки",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 162000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "02.03.01 Математика и компьютерные науки, профиль «Компьютерные науки» 30 18 3 3 6 15 162 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "02.03.02",
+  "program": "Программирование и информационные технологии",
+  "direction": "Фундаментальная информатика и информационные технологии",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 162000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "02.03.02 Фундаментальная информатика и информационные технологии, профиль «Программирование и информационные технологии» 30 21 3 3 3 15 162 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.03",
+  "program": "Интеллектуальный анализ данных",
+  "direction": "Прикладная информатика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "09.03.03 Прикладная информатика, профиль «Интеллектуальный анализ данных» 20 16 2 2 0 15 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.04",
+  "program": "Разработка программно-информационных систем; Умные технологии и искусственный интеллект в агробизнесе",
+  "direction": "Программная инженерия",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 167000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "09.03.04 Программная инженерия, профиль «Разработка программно-информационных систем; Умные технологии и искусственный интеллект в агробизнесе» 55 40 6 6 3 15 167 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "03.03.02",
+  "program": "Медицинская физика",
+  "direction": "Физика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "03.03.02 Физика, профиль «Медицинская физика» 20 15 2 2 1 5 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "03.03.03",
+  "program": "Технологии аэрокосмического зондирования Земли и исследований космоса",
+  "direction": "Радиофизика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 2,
+   "section": null,
+   "quote": "03.03.03 Радиофизика, профиль «Технологии аэрокосмического зондирования Земли и 20 16 2 2 0 5 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.01",
+  "program": "Программно-техническое обеспечение инфокоммуникационных технологий",
+  "direction": "Информатика и вычислительная техника",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "09.03.01 Информатика и вычислительная техника, профиль «Программно-техническое обеспечение инфокоммуникационных технологий» 25 19 3 3 0 5 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.01",
+  "program": "Алгоритмы искусственного интеллекта",
+  "direction": "Информатика и вычислительная техника",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "Информатика и вычислительная техника, профиль «Алгоритмы искусственного интеллекта» 25 16 3 3 3 8 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "10.03.01",
+  "program": "Безопасность автоматизированных систем (в сфере профессиональной деятельности)",
+  "direction": "Информационная безопасность",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 167000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "10.03.01 Информационная безопасность, профиль «Безопасность автоматизированных систем (в сфере профессиональной деятельности)» 70 55 7 7 1 15 167 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "04.03.01",
+  "program": "Теоретическая и экспериментальная химия",
+  "direction": "Химия",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "04.03.01 Химия, профиль «Теоретическая и экспериментальная химия» 30 19 3 3 5 6 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "18.03.01",
+  "program": "Химическое, фармацевтическое и косметическое производство",
+  "direction": "Химическая технология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "18.03.01 Химическая технология, профиль «Химическое, фармацевтическое и косметическое производство» 20 16 2 2 0 5 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "19.03.01",
+  "program": "Биотехнология продуктов на основе растительного сырья",
+  "direction": "Биотехнология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "19.03.01 Биотехнология, профиль «Биотехнология продуктов на основе растительного сырья» 30 21 3 3 3 10 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "20.03.01",
+  "program": "Безопасность жизнедеятельности в техносфере",
+  "direction": "Техносферная безопасность",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "20.03.01 Техносферная безопасность, профиль «Безопасность жизнедеятельности в техносфере» 30 24 3 3 0 5 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "04.05.01",
+  "program": "Фундаментальная и прикладная химия",
+  "direction": "Фундаментальная и прикладная химия",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "04.05.01 Фундаментальная и прикладная химия, специализация «Фундаментальная и прикладная химия» 19 13 2 2 2 5 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "33.05.01",
+  "program": "Разработка биофармпрепаратов",
+  "direction": "Фармация",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "33.05.01 Фармация, специализация «Разработка биофармпрепаратов» 25 19 3 3 0 14 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "06.03.01",
+  "program": "Ботаника и молекулярная генетика; Зоология и охотоведение; Биохимия и биотехнология; Физиология; Биоэкология",
+  "direction": "Биология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "06.03.01 Биология, профиль «Ботаника и молекулярная генетика; Зоология и охотоведение; Биохимия и биотехнология; Физиология; Биоэкология» 90 67 9 9 5 15 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "05.03.02",
+  "program": "Физическая география и ГИС; Экономическая и политическая география",
+  "direction": "География",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "05.03.02 География, профиль «Физическая география и ГИС; Экономическая и политическая география» 40 29 4 4 3 6 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "05.03.06",
+  "program": "Природопользование",
+  "direction": "Экология и природопользование",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "05.03.06 Экология и природопользование, профиль «Природопользование» 40 32 4 4 0 8 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "21.03.02",
+  "program": "Оценка земли и управление объектами недвижимости",
+  "direction": "Землеустройство и кадастры",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 3,
+   "section": null,
+   "quote": "21.03.02 Землеустройство и кадастры, профиль «Оценка земли и управление объектами недвижимости» 15 11 2 2 0 15 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "35.03.10",
+  "program": "Ландшафтное проектирование и дизайн окружающей среды",
+  "direction": "Ландшафтная архитектура",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 165000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "35.03.10 Ландшафтная архитектура, профиль «Ландшафтное проектирование и дизайн окружающей среды» 20 16 2 2 0 5 165 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "43.03.01",
+  "program": "Технологии в санаторно-курортном сервисе",
+  "direction": "Сервис",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "43.03.01 Сервис, профиль «Технологии в санаторно- курортном сервисе» 18 14 2 2 0 10 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "43.03.02",
+  "program": "Внутренний и международный туризм",
+  "direction": "Туризм",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 170000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "43.03.02 Туризм, профиль «Внутренний и международный туризм» 22 16 3 3 0 15 170 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "09.03.03",
+  "program": "Продуктовый дизайн и проектирование интерфейсов",
+  "direction": "Прикладная информатика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 163000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "09.03.03 Прикладная информатика, профиль «Продуктовый дизайн и проектирование интерфейсов» 65 51 7 7 0 3 163 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "37.03.01",
+  "program": "Психологическая диагностика и психологическое консультирование",
+  "direction": "Психология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 167000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "37.03.01 Психология, профиль «Психологическая диагностика и психологическое консультирование» 23 16 3 3 1 6 167 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "37.05.01",
+  "program": "Патопсихологическая диагностика и когнитивно-поведенческая психотерапия",
+  "direction": "Клиническая психология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 185000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "37.05.01 Клиническая психология, специализация «Патопсихологическая диагностика и когнитивно- поведенческая психотерапия» 14 8 2 2 2 63 185 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "37.05.02",
+  "program": "Психология менеджмента и организационное консультирование",
+  "direction": "Психология служебной деятельности",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 170000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "37.05.02 Психология служебной деятельности, специализация «Психология менеджмента и организационное консультирование» 16 12 2 2 0 7 170 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "39.03.01",
+  "program": "Социология маркетинга и рекламы",
+  "direction": "Социология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "39.03.01 Социология, профиль «Социология маркетинга и рекламы» 21 15 3 3 0 8 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "39.03.03",
+  "program": "Управление в молодежной политике",
+  "direction": "Организация работы с молодежью",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "39.03.03 Организация работы с молодежью, профиль «Управление в молодежной политике» 21 15 3 3 0 10 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "41.03.02",
+  "program": "Национальная политика и международное сотрудничество",
+  "direction": "Регионоведение России",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "41.03.02 Регионоведение России, профиль «Национальная политика и международное сотрудничество» 10 6 2 2 0 8 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "42.03.01",
+  "program": "Реклама и PR в digital-сфере",
+  "direction": "Реклама и связи с общественностью",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 185000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "42.03.01 Реклама и связи с общественностью, профиль «Реклама и PR в digital-сфере» 14 10 2 2 0 37 185 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "42.03.02",
+  "program": "Универсальная журналистика",
+  "direction": "Журналистика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 185000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "42.03.02 Журналистика, профиль «Универсальная журналистика» 11 7 2 2 0 37 185 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "42.03.05",
+  "program": "Цифровая культура и медийное производство",
+  "direction": "Медиакоммуникации",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 185000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "42.03.05 Медиакоммуникации, профиль «Цифровая культура и медийное производство» 12 8 2 2 0 27 185 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "44.03.02",
+  "program": "Семейная и корпоративная психология",
+  "direction": "Психолого-педагогическое образование",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "44.03.02 Психолого-педагогическое образование, профиль «Семейная и корпоративная психология» 15 11 2 2 0 8 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "44.03.04",
+  "program": "Дизайн",
+  "direction": "Профессиональное обучение (по отраслям)",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 157000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "44.03.04 Профессиональное обучение (по отраслям), профиль «Дизайн» 17 13 2 2 0 42 157 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "44.03.05",
+  "program": "Русский язык и Литература)",
+  "direction": "Педагогическое образование (с двумя профилями подготовки)",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 4,
+   "section": null,
+   "quote": "44.03.05 Педагогическое образование (с двумя профилями подготовки), профиль «Русский 15 7 2 2 4 12 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "44.03.05",
+  "program": "Английский и Китайский язык",
+  "direction": "Педагогическое образование (с двумя профилями подготовки)",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "44.03.05 Педагогическое образование (с двумя профилями подготовки), профиль «Английский и Китайский язык» 15 5 2 2 6 38 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "44.05.01",
+  "program": "Психолого-педагогическая коррекция и реабилитация лиц с девиантным поведением",
+  "direction": "Педагогика и психология девиантного поведения",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "44.05.01 Педагогика и психология девиантного поведения, специализация «Психолого-педагогическая коррекция и реабилитация лиц с девиантным поведением» 15 10 2 2 1 5 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "45.03.01",
+  "program": "Русская филология",
+  "direction": "Филология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 148000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "45.03.01 Филология, профиль «Русская филология» 8 5 1 1 1 9 148 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "45.03.02",
+  "program": "Перевод и переводоведение",
+  "direction": "Лингвистика",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 180000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "45.03.02 Лингвистика, профиль «Перевод и переводоведение» 6 4 1 1 0 29 180 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "47.03.01",
+  "program": "Философия Востока",
+  "direction": "Философия",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "47.03.01 Философия, профиль «Философия Востока» 11 7 2 2 0 6 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "50.03.03",
+  "program": "Дизайн и современное искусство",
+  "direction": "История искусств",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "50.03.03 История искусств, профиль «Дизайн и современное искусство» 10 8 1 1 0 8 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "51.03.01",
+  "program": "Арт-менеджмент",
+  "direction": "Культурология",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 145000,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "51.03.01 Культурология, профиль «Арт-менеджмент» 9 7 1 1 0 5 145 000"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "53.03.02",
+  "program": "Инструментальное исполнительство",
+  "direction": "Музыкально-инструментальное искусство",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 270840,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "53.03.02 Музыкально-инструментальное искусство, профиль «Инструментальное исполнительство» 8 2 1 1 4 2 270 840"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "54.03.02",
+  "program": "Предметный дизайн и арт-объекты в интерьере",
+  "direction": "Декоративно-прикладное искусство и народные промыслы",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 270840,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "54.03.02 Декоративно-прикладное искусство и народные промыслы, профиль «Предметный дизайн и арт- объекты в интерьере» 13 9 2 2 0 3 270 840"
+  },
+  "verification": "site_checked"
+ },
+ {
+  "university": "АлтГУ",
+  "short": "АлтГУ",
+  "program_code": "54.03.03",
+  "program": "Дизайн костюма в индустрии моды",
+  "direction": "Искусство костюма и текстиля",
+  "study_form": "Очная",
+  "year": 2026,
+  "amount_rub_per_year": 270840,
+  "period": null,
+  "source": {
+   "url": "https://www.asu.ru/files/documents/00028071.pdf",
+   "page": 5,
+   "section": null,
+   "quote": "54.03.03 Искусство костюма и текстиля, профиль «Дизайн костюма в индустрии моды» 23 17 3 3 0 3 270 840"
+  },
+  "verification": "site_checked"
+ }
+]

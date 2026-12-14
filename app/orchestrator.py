@@ -169,8 +169,7 @@ def _portfolio_filters(portfolio_text):
 def _tool_data_block(portfolio_text):
     """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика.
 
-    Сейчас вызывается find_programs; calc_score (ТЗ 3-1) и rank_chances
-    (ТЗ 3-2) добавляются в этот блок сразу после их реализации.
+    В блок идёт find_programs; расчёт и ранжирование — в admission_routes.
     """
     filters = _portfolio_filters(portfolio_text)
     return f"find_programs → {_find_programs(**filters)}"
@@ -365,6 +364,26 @@ def _latest_cost(program):
     return None
 
 
+def _rank_chances(score, program):
+    """Инструмент rank_chances: шанс по проходному баллу 2026 (ТЗ 3-2)."""
+    try:
+        from app.mcp_server import rank_chances
+    except ImportError:
+        return None
+    confirmed = score.get("status") == "ok" and score.get("total_score") is not None
+    candidate = {
+        "university": program.get("university"),
+        "direction": program.get("direction"),
+        "program": program.get("program"),
+        "program_code": program.get("program_code"),
+        "funding": "budget",
+        "admission_status": "допущен" if confirmed else "не подтверждено",
+        "comparison_confirmed": confirmed,
+    }
+    result = rank_chances(score.get("total_score"), "entrance_exam_sum", [candidate])
+    return result["results"][0]
+
+
 def admission_routes(intent, profile, universities=None):
     """Маршрутизация инструментов по намерению (ТЗ 3-6, B3.7).
 
@@ -468,9 +487,6 @@ def admission_routes(intent, profile, universities=None):
             )
 
     if intent == "full_match":
-        notices.append(
-            "rank_chances ещё не реализован — ранжирование подключается позже"
-        )
         preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
         pay_online = "paid" in preferences
         if not pay_online:
@@ -503,6 +519,8 @@ def admission_routes(intent, profile, universities=None):
                 for item in score.get("breakdown") or []
                 if isinstance(item.get("citation"), dict)
             ]
+            calls.append("rank_chances")
+            ranking = _rank_chances(score, program)
             options.append(
                 _admission_option(
                     program,
@@ -515,6 +533,7 @@ def admission_routes(intent, profile, universities=None):
                         "total": score.get("total_score"),
                         "breakdown": score.get("breakdown"),
                     },
+                    ranking=ranking,
                 )
             )
             quota_conditions = (

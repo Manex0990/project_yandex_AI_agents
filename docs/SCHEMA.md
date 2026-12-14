@@ -264,7 +264,7 @@ narrow_achievements (узкий вопрос об ИД), paid (платные в
 | confirmation | confirmed / conditional / not_applicable / unknown | состояние проверки |
 | sources | источники | source-ссылки каталога и цитаты «вуз → документ → страница» |
 | score | применимый расчёт | объект или null; для БВИ — null; «коэффициент не подтверждён» → unknown |
-| ranking | применимое ранжирование | null, пока rank_chances не подключён (ТЗ 3-2 Александра) |
+| ranking | применимое ранжирование | результат rank_chances (status, category, basis, delta, reason, caveats, source) или null, если сравнение не подтверждено |
 | cost | стоимость платного варианта | {year, rub} из каталога или null |
 
 Валидатор — orchestrator.validate_admission_options; формат используется
