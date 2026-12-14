@@ -64,7 +64,8 @@ def validate_exchange(text):
             continue
         key, sep, value = line.partition(":")
         if not sep:
-            errors.append(f"строка {number + 1}: в шапке ожидалось «ключ: значение»")
+            errors.append(
+                f"строка {number + 1}: в шапке ожидалось «ключ: значение»")
             continue
         key = key.strip()
         if key not in HEADER_FIELDS:
@@ -86,9 +87,11 @@ def validate_exchange(text):
 
     round_value = fields.get("round", "")
     if not round_value.isdigit():
-        errors.append(f"round: ожидается целое число 1…{config.MAX_ROUNDS} (D-09)")
+        errors.append(
+            f"round: ожидается целое число 1…{config.MAX_ROUNDS} (D-09)")
     elif not 1 <= int(round_value) <= config.MAX_ROUNDS:
-        errors.append(f"round: допустимо 1…{config.MAX_ROUNDS}, получено {round_value}")
+        errors.append(
+            f"round: допустимо 1…{config.MAX_ROUNDS}, получено {round_value}")
 
     if section is not None and lines[body_start].strip() != section:
         errors.append(f"первая секция должна быть «{section}»")
@@ -208,9 +211,11 @@ def _corpus_block(programs, year=2026):
     aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
     lines = []
     for name in universities[:3]:
-        alias = next((item for item in aliases if item["university"] == name), None)
+        alias = next(
+            (item for item in aliases if item["university"] == name), None)
         corpus_name = alias["chunk"] if alias and alias.get("chunk") else name
-        first = next(program for program in programs if program.get("university") == name)
+        first = next(program for program in programs if program.get(
+            "university") == name)
         query = (
             f"Поступление в {corpus_name} на программу «{first.get('program')}» "
             "в 2026 году: предметы ЕГЭ, минимальные баллы, условия приёма"
@@ -317,7 +322,8 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
         portfolio_text = json.dumps(portfolio, ensure_ascii=False)
     total_tokens = 0
     steps = {"searcher.md": 0, "layer.md": 0}
-    _, errors = _write_exchange("request", 1, f"## ЗАПРОС\n{request_text.strip()}")
+    _, errors = _write_exchange(
+        "request", 1, f"## ЗАПРОС\n{request_text.strip()}")
     if errors:
         return {
             "rounds_used": 0,
@@ -461,6 +467,28 @@ def _latest_cost(program):
     return None
 
 
+def _rank_chances(score, program):
+    """Инструмент rank_chances: шанс по проходному баллу 2026 (ТЗ 3-2)."""
+    try:
+        from app.mcp_server import rank_chances
+    except ImportError:
+        return None
+    confirmed = score.get("status") == "ok" and score.get(
+        "total_score") is not None
+    candidate = {
+        "university": program.get("university"),
+        "direction": program.get("direction"),
+        "program": program.get("program"),
+        "program_code": program.get("program_code"),
+        "funding": "budget",
+        "admission_status": "допущен" if confirmed else "не подтверждено",
+        "comparison_confirmed": confirmed,
+    }
+    result = rank_chances(score.get("total_score"),
+                          "entrance_exam_sum", [candidate])
+    return result["results"][0]
+
+
 def admission_routes(intent, profile, universities=None):
     """Маршрутизация инструментов по намерению (ТЗ 3-6, B3.7).
 
@@ -477,7 +505,8 @@ def admission_routes(intent, profile, universities=None):
     notices = []
     ege_scores = dict(profile.get("ege_scores") or {})
     achievements = list(profile.get("individual_achievements") or [])
-    grounds = [str(ground).lower() for ground in profile.get("declared_grounds") or ()]
+    grounds = [str(ground).lower()
+               for ground in profile.get("declared_grounds") or ()]
     olympiads = [
         item for item in profile.get("olympiads") or () if isinstance(item, dict)
     ]
@@ -512,7 +541,8 @@ def admission_routes(intent, profile, universities=None):
             if key in seen:
                 if source and seen[key].get("source") != source:
                     conflicts.add(key)
-                    merged = seen[key].get("sources") or [seen[key].get("source")]
+                    merged = seen[key].get("sources") or [
+                        seen[key].get("source")]
                     seen[key]["sources"] = list(merged) + [source]
                     notices.append(
                         f"конфликт источников для «{program.get('program')}» "
@@ -564,13 +594,12 @@ def admission_routes(intent, profile, universities=None):
             )
 
     if intent == "full_match":
-        notices.append(
-            "rank_chances ещё не реализован — ранжирование подключается позже"
-        )
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [item.lower()
+                       for item in profile.get("funding_preferences") or ()]
         pay_online = "paid" in preferences
         if not pay_online:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences")
         kept, conflicts = candidates(funding=None)
         for program in kept:
             key = (program.get("university"), program.get("program"))
@@ -599,6 +628,8 @@ def admission_routes(intent, profile, universities=None):
                 for item in score.get("breakdown") or []
                 if isinstance(item.get("citation"), dict)
             ]
+            calls.append("rank_chances")
+            ranking = _rank_chances(score, program)
             options.append(
                 _admission_option(
                     program,
@@ -611,6 +642,7 @@ def admission_routes(intent, profile, universities=None):
                         "total": score.get("total_score"),
                         "breakdown": score.get("breakdown"),
                     },
+                    ranking=ranking,
                 )
             )
             quota_conditions = (
@@ -711,7 +743,8 @@ def admission_routes(intent, profile, universities=None):
             score = _calc_score(university, ege_scores, achievements)
             state = "confirmed" if score.get("status") == "ok" else "unknown"
             if score.get("status") != "ok":
-                notices.append(f"calc_score ({university}): {score.get('message')}")
+                notices.append(
+                    f"calc_score ({university}): {score.get('message')}")
             citations = [
                 item["citation"]["source"]
                 for item in score.get("breakdown") or []
@@ -736,9 +769,11 @@ def admission_routes(intent, profile, universities=None):
             notices.append("укажите вузы для расчёта ИД (universities)")
 
     if intent == "paid":
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [item.lower()
+                       for item in profile.get("funding_preferences") or ()]
         if "paid" not in preferences:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences")
         kept, conflicts = candidates(funding="paid")
         for program in kept:
             calls.append("cost")
@@ -765,4 +800,3 @@ def admission_routes(intent, profile, universities=None):
         "options": options,
         "notice": notices,
     }
-

@@ -204,6 +204,41 @@ def test_a16_two_independent_grounds(monkeypatch, tmp_path):
     assert programs.count(programs[0]) == len(programs), "варианты разных программ"
 
 
+def test_a16_full_match_ranks_chances(monkeypatch):
+    """A1.6: общий конкурс получает ранжирование rank_chances."""
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_score(university, ege_scores, achievements=None, **kwargs):
+        return {
+            "status": "ok",
+            "total_score": sum(ege_scores.values()),
+            "breakdown": [],
+            "message": None,
+        }
+
+    def fake_rank_chances(score, program):
+        assert score["total_score"] == sum(admission_profile()["ege_scores"].values())
+        return {
+            "status": "ok",
+            "category": "надёжные",
+            "basis": "passing_score_2026",
+            "reason": "сравнение с проходным баллом 2026",
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score", fake_calc_score)
+    monkeypatch.setattr(orchestrator, "_rank_chances", fake_rank_chances)
+    result = orchestrator.admission_routes("full_match", admission_profile())
+    general = next(
+        option for option in result["options"] if option["competition"] == "общий"
+    )
+    assert general["ranking"]["category"] == "надёжные"
+    assert result["calls"].count("rank_chances") == 1
+    assert not any("rank_chances ещё не реализован" in notice for notice in result["notice"])
+
+
 def test_a16_narrow_question_about_achievements(monkeypatch, tmp_path):
     """A1.6: узкий вопрос об ИД — только calc_score, без find_programs."""
     calls = []
