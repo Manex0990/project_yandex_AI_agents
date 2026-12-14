@@ -8,9 +8,9 @@ programs_bp = Blueprint("programs", __name__)
 
 # категории шансов из ранжирования rank_chances (ТЗ 3-2 Александра)
 _RANKING_CATEGORIES = {
-    "надёжная": "reliable",
-    "средняя": "medium",
-    "амбициозная": "ambitious",
+    "надёжные": "reliable",
+    "средние": "medium",
+    "амбициозные": "ambitious",
 }
 _CATEGORY_ORDER = {"reliable": 0, "medium": 1, "ambitious": 2}
 
@@ -44,7 +44,7 @@ def _build_source_item(university, url, year=None, basis_label=None):
 def _option_to_card(option):
     """Карточка программы из варианта ответа admission_routes (SCHEMA.md, раздел 9)."""
     university = option.get("university") or "Данных нет"
-    ranking = option.get("ranking")
+    ranking = (option.get("ranking") or {}).get("category")
     text = option.get("conditions") or ""
     # убираем служебные формулировки оркестратора — пользователю нужен понятный текст
     text = text.replace("конфликт источников — обе ссылки сохранены; ", "")
