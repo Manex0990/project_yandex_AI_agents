@@ -17,6 +17,8 @@ def main():
     programs = json.loads((CATALOG / "programs.json").read_bytes())
     errors = []
     readers = {}
+    remote_unchecked = 0
+    local_checked = set()
     for rule in rules:
         label = f"{rule['short']} {rule['program_code']} {rule['program'] or ''}"
         if rule["verification"] == "catalog":
@@ -49,15 +51,32 @@ def main():
             ]:
                 errors.append(f"{label}: источник отличается от каталога")
             continue
-        if rule["verification"] != "quote_checked":
+        if rule["verification"] not in {"quote_checked", "site_checked"}:
             errors.append(f"{label}: неизвестный уровень проверки")
             continue
         if not rule["sources"]:
             errors.append(f"{label}: источник не указан")
+        if any(
+            source["document"].startswith(("https://", "http://"))
+            for source in rule["sources"]
+        ):
+            remote_unchecked += 1
         for source in rule["sources"]:
+            if source["document"].startswith(("https://", "http://")):
+                continue
             path = ROOT / source["document"]
+            if not path.is_file():
+                errors.append(
+                    f"{label}: локальный источник не найден: {source['document']}"
+                )
+                continue
             if path not in readers:
                 readers[path] = PdfReader(path)
+            if not isinstance(source["page"], int) or not 1 <= source["page"] <= len(
+                readers[path].pages
+            ):
+                errors.append(f"{label}: неверная страница источника")
+                continue
             text = normalize(
                 readers[path].pages[source["page"] - 1].extract_text() or ""
             )
@@ -67,6 +86,7 @@ def main():
                     f"{label}: цитата не найдена на странице {source['page']}"
                 )
                 continue
+            local_checked.add(label)
             if rule["program_code"] not in text:
                 errors.append(f"{label}: код не найден на странице {source['page']}")
             for option in rule["subject_sets"]:
@@ -111,8 +131,16 @@ def main():
         for error in errors:
             print(f"- {error}")
         raise SystemExit("Проверка правил приёма не пройдена")
-    print(f"Проверено правил: {len(rules)}; расхождений нет.")
-    print("Цитаты МЭИ сверены с локальными страницами; СПбГУ сверено с каталогом.")
+    print(
+        f"Правил: {len(rules)}; цитат сверено с локальными PDF: {len(local_checked)}."
+    )
+    if remote_unchecked:
+        print(
+            f"Не проверено: {remote_unchecked} правил с сетевыми источниками; "
+            "локальные файлы не указаны."
+        )
+        raise SystemExit(2)
+    print("Расхождений нет.")
 
 
 if __name__ == "__main__":

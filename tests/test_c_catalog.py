@@ -25,6 +25,12 @@ def test_university_aliases_cover_catalog():
     assert all(entry["short"] in entry["aliases"] for entry in aliases)
 
 
+def test_vshe_short_alias():
+    aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
+    entry = next(item for item in aliases if item["short"] == "НИУ ВШЭ")
+    assert "ВШЭ" in entry["aliases"]
+
+
 def test_coverage_report_covers_all_universities():
     programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
     aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
@@ -160,6 +166,7 @@ def test_catalog_tools_over_stdio():
                 "check_special_rights",
                 "rank_chances",
                 "estimate_cost",
+                "find_other_level_programs",
             }
 
             from app.mcp_server import find_programs
@@ -264,7 +271,7 @@ def test_catalog_tools_over_stdio():
                 },
             )
             assert not cost.is_error
-            assert cost.structured_content["status"] == "не подтверждено"
+            assert cost.structured_content["status"] == "ok"
             lines = (
                 Path(os.environ["MCP_CALLS_PATH"])
                 .read_text(encoding="utf-8")
@@ -272,7 +279,7 @@ def test_catalog_tools_over_stdio():
             )
             assert (
                 len(lines) == before_cost + 1
-                and json.loads(lines[-1])["outcome"] == "refusal"
+                and json.loads(lines[-1])["outcome"] == "ok"
             )
             assert {
                 "base",
@@ -497,8 +504,9 @@ def test_check_eligibility_alternative_set():
     result = check_eligibility(
         "СПбГУ", "05.03.02", {"География": 70, "Физика": 75, "Русский язык": 85}
     )
-    assert result["status"] == "не подтверждено"
+    assert result["status"] == "допущен"
     assert "Физика" in result["matched_set"]
+    assert result["program"].startswith("География")
     assert all(check["status"] != "fail" for check in result["checks"])
     assert "programs" not in result
 
@@ -571,21 +579,20 @@ def test_check_eligibility_same_sets_for_all_programs():
     from app.mcp_server import check_eligibility
 
     result = check_eligibility(
-        "СПбГУ",
-        "54.03.01",
-        {"Литература": 70, "Русский язык": 80},
+        "Донской ГТУ",
+        "07.03.01",
+        {"Математика": 70, "Русский язык": 70},
         additional_exam_passed=True,
     )
     assert result["same_sets_for_all_programs"] is True
-    assert set(result["matched_set"]) == {"Литература", "Русский язык"}
-    assert result["status"] == "не подтверждено"
-    assert result["reason"] != "набор предметов зависит от программы"
+    assert set(result["matched_set"]) == {"Математика", "Русский язык"}
+    assert result["status"] == "допущен"
 
 
 def test_check_eligibility_no_rules():
     from app.mcp_server import check_eligibility
 
-    result = check_eligibility("МГУ", "01.03.02", {})
+    result = check_eligibility("СПбГУ", "99.99.99", {"Математика": 70})
     assert result["status"] == "не подтверждено"
     assert result["reason"] == "правила не подтверждены"
     assert result["sources"]
@@ -757,6 +764,98 @@ def test_special_rights_mpei_minimum(score, status):
     assert result["status"] == status
 
 
+def test_special_rights_olympiad_dataset_mgu():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="МГУ",
+        program_code="01.05.01",
+        program="Фундаментальные математика и механика",
+        kind="list",
+        olympiad="Московская олимпиада школьников",
+        profile="Математика",
+        level="I",
+        diploma="winner",
+        class_year=11,
+        olympiad_year=2025,
+        ege_scores={"Математика": 80},
+    )
+    assert result["status"] == "право есть"
+    assert result["right"] == "bvi"
+    assert result["matches"][0]["campaign"] == 2026
+
+
+def test_special_rights_olympiad_dataset_hse_vseros():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="НИУ ВШЭ",
+        program_code="01.03.01",
+        program="Математика",
+        kind="vseros",
+        stage="заключительный",
+        profile="Математика",
+        diploma="winner",
+        class_year=11,
+        olympiad_year=2025,
+        ege_scores={"Математика": 80},
+    )
+    assert result["status"] == "право есть"
+    assert result["right"] == "bvi"
+    assert "перечень установлен отдельным актом" not in result["reason"]
+
+
+def test_special_rights_olympiad_dataset_unknown_olympiad():
+    from app.mcp_server import check_special_rights
+
+    result = check_special_rights(
+        university="РУДН",
+        program_code="01.03.01",
+        kind="list",
+        olympiad="Несуществующая олимпиада",
+        profile="Математика",
+        level="I",
+        diploma="winner",
+        class_year=11,
+        olympiad_year=2025,
+    )
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] == "олимпиада не упомянута в правилах программы"
+
+
+def test_estimate_cost_unconfirmed_period():
+    from app.mcp_server import estimate_cost
+
+    result = estimate_cost(
+        university="АлтГУ",
+        program_code="41.03.01",
+    )
+    assert result["status"] == "не подтверждено"
+    assert result["base"]["period_confirmed"] is False
+    assert any("период" in caveat for caveat in result["caveats"])
+
+
+def test_find_other_level_programs_taganrog():
+    from app.mcp_server import find_other_level_programs
+
+    result = find_other_level_programs(city="Таганрог")
+    assert result["total"] == 6
+    assert all(row["city"] == "Таганрог" for row in result["programs"])
+
+
+def test_eligibility_special_category_spbu():
+    from app.mcp_server import check_eligibility
+
+    result = check_eligibility(
+        "СПбГУ",
+        "01.03.01",
+        {"Математика": 100, "Информатика": 100, "Русский язык": 100},
+        applicant_group="Лица отдельных категорий по сноске ¹",
+    )
+    assert result["status"] == "допущен"
+    assert result["applicant_group"] == "Лица отдельных категорий по сноске ¹"
+
+
 @pytest.mark.parametrize(
     ("basis", "difference", "category"),
     [
@@ -900,16 +999,165 @@ def test_rank_chances_rejects_mixed_scales(monkeypatch):
     assert result["status"] == "no_category" and "шкал" in result["reason"]
 
 
-def test_estimate_cost_missing_price_and_benefits():
+def test_rank_chances_uses_passing_score_2026(monkeypatch):
+    from app import mcp_server
+
+    monkeypatch.setattr(mcp_server, "read_catalog", list)
+    candidate = {
+        "university": "Московский государственный университет имени М.В. Ломоносова",
+        "direction": "Космические исследования и космонавтика",
+        "program": "Космические исследования и космонавтика",
+        "program_code": "01.05.01",
+        "funding": "budget",
+        "admission_status": "допущен",
+        "comparison_confirmed": True,
+    }
+    entry = mcp_server.rank_chances(366, "entrance_exam_sum", [candidate])["results"][0]
+    assert entry["status"] == "ok" and entry["category"] == "надёжные"
+    assert entry["basis"] == "passing_score_2026"
+    assert entry["passing_score"] == 360 and entry["passing_year"] == 2026
+    assert entry["source"].startswith("https://")
+
+    ambiguous = dict(
+        candidate,
+        direction="Прикладная математика и информатика",
+        program="Построение систем искусственного интеллекта",
+        program_code="01.03.02",
+    )
+    entry = mcp_server.rank_chances(420, "entrance_exam_sum", [ambiguous])["results"][0]
+    assert entry["status"] == "no_category"
+    assert "несколько конкурсных групп" in entry["reason"]
+    assert len(entry["passing_options"]) > 1
+
+
+def test_estimate_cost_confirmed_fee_and_unknown_benefit():
     from app.mcp_server import estimate_cost
+
+    confirmed = estimate_cost("СПбГУ", "46.03.01", "Археология")
+    assert confirmed["status"] == "ok"
+    assert confirmed["base"]["year"] == 2026
+    assert confirmed["base"]["amount_rub_per_year"] == 342200
+    assert confirmed["total"] == 342200
+    assert confirmed["sources"]
 
     result = estimate_cost(
         "СПбГУ", "46.03.01", "Археология", benefits=[{"code": "unknown"}]
     )
     assert result["status"] == "не подтверждено"
-    assert result["base"] is None and result["total"] is None
+    assert result["base"]["amount_rub_per_year"] == 342200
+    assert result["total"] == 342200
     assert result["discounts"] == []
     assert result["conditional"][0]["reason"] == "льгота не подтверждена"
+
+
+def test_estimate_cost_lists_faculty_options():
+    from app.mcp_server import estimate_cost
+
+    result = estimate_cost("МГУ", "40.03.01", "Юриспруденция")
+    assert result["status"] == "не подтверждено"
+    assert result["reason"] == "тариф зависит от факультета: уточните программу"
+    assert len(result["options"]) == 2
+
+
+def test_find_programs_returns_passing_scores():
+    from app.mcp_server import find_programs
+
+    result = find_programs(
+        direction="01.03.01", city="Санкт-Петербург", funding="budget"
+    )
+    groups = result["programs"][0]["passing_scores"]["groups"]
+    assert groups[0]["competition"] == "Основные места в рамках КЦП"
+    assert all(group["competition"] != "Платные места" for group in groups)
+
+
+def test_find_programs_returns_current_program_tuition():
+    from app.mcp_server import find_programs
+
+    result = find_programs(
+        city="Санкт-Петербург", direction="Археология", funding="paid"
+    )
+    program = next(
+        item for item in result["programs"] if item["program"] == "Археология"
+    )
+    assert program["latest_tuition"]["amount_rub_per_year"] == 342200
+    assert program["latest_tuition"]["year"] == 2026
+    assert program["latest_tuition"]["basis"] == "current"
+    assert program["latest_tuition"]["source"]
+
+
+def test_find_programs_uses_2026_rules_when_catalog_has_no_sets():
+    from app.mcp_server import find_programs
+
+    result = find_programs(
+        city="Казань",
+        direction="Информатика и вычислительная техника",
+        ege_year=2026,
+        ege_subjects=["Математика", "Русский язык", "Физика"],
+        funding="budget",
+    )
+    assert result["total"] >= 1
+    assert all(item["ege_match"] == "совпадает" for item in result["programs"])
+
+
+def test_check_eligibility_filters_funding():
+    from app.mcp_server import check_eligibility
+
+    scores = {"Математика": 55, "Русский язык": 55, "Физика": 55}
+    args = {
+        "university": "Финансовый университет",
+        "program_code": "27.03.05",
+        "program": "Управление цифровыми инновациями",
+        "scores": scores,
+    }
+    assert check_eligibility(**args, funding="budget")["status"] == "не допущен"
+    assert check_eligibility(**args, funding="paid")["status"] == "допущен"
+
+
+def test_find_programs_can_return_unconfirmed_and_historical_price():
+    from app.mcp_server import find_programs
+
+    filters = {
+        "ege_subjects": ["Русский язык", "Биология", "Химия"],
+        "city": "Москва",
+        "direction": "Биология",
+        "funding": "paid",
+    }
+    assert 1 not in {item["raex_rank"] for item in find_programs(**filters)["programs"]}
+    result = find_programs(**filters, include_unconfirmed=True)
+    program = next(item for item in result["programs"] if item["raex_rank"] == 1)
+    assert program["program"] is None
+    assert program["display_name"] == "Группа направлений: Биология"
+    assert program["ege_match"] == "не подтверждено"
+    assert program["latest_tuition"]["amount_rub_per_year"] == 310500
+    assert program["latest_tuition"]["year"] == 2017
+    assert program["latest_tuition"]["basis"] == "historical"
+    assert program["latest_tuition"]["source"]
+
+
+def test_find_programs_does_not_include_confirmed_mismatches():
+    from app.mcp_server import find_programs
+
+    result = find_programs(
+        city="Санкт-Петербург",
+        direction="01.03.01",
+        ege_year=2026,
+        ege_subjects=["Русский язык", "Биология", "Химия"],
+        include_unconfirmed=True,
+    )
+    assert not any(item["program"] == "Математика" for item in result["programs"])
+
+
+def test_find_programs_marks_old_ege_requirements_unconfirmed():
+    from app.mcp_server import find_programs
+
+    result = find_programs(
+        city="Санкт-Петербург",
+        direction="50.03.03",
+        ege_year=2026,
+        include_unconfirmed=True,
+    )
+    old = next(item for item in result["programs"] if item["ege_subjects_year"] == 2024)
+    assert old["ege_match"] == "не подтверждено"
 
 
 def test_cost_base_marks_real_historical_price():
@@ -1071,8 +1319,8 @@ def test_bvi_diploma_is_not_counted_as_achievement():
         olympiad={
             "kind": "list",
             "olympiad": (
-                "Олимпиада школьников "
-                "Санкт-Петербургского государственного университета"
+                "Олимпиада школьников Санкт-Петербургского "
+                "государственного университета"
             ),
             "profile": "Математика",
             "level": "I",
@@ -1118,7 +1366,7 @@ def test_eligibility_uses_confirmed_olympiad_right():
         admission_basis="score_100",
         replacement_subject="Математика",
     )
-    assert replaced["status"] == "не подтверждено"
+    assert replaced["status"] == "допущен"
     assert replaced["applied_replacement"]["score"] == 100
     assert (
         "Математика" in replaced["matched_set"]
@@ -1185,17 +1433,23 @@ def test_quota_basis_is_separate_from_admission(university, code, quota, basis, 
         assert any(source["page"] == 14 for source in exam["sources"])
 
 
-def test_target_quota_without_verified_rule():
+def test_target_quota_uses_2026_dataset():
     from app.mcp_server import check_special_rights
 
     result = check_special_rights(
         university="СПбГУ",
+        program_code="01.03.01",
         quota="target",
         quota_basis="target_contract",
         quota_basis_confirmed=True,
     )
-    assert result["status"] == "не подтверждено"
-    assert result["right"] is None
+    assert result["status"] == "право есть"
+    assert result["matches"][0]["seats"] >= 5
+    seats = next(
+        check for check in result["checks"] if check["condition"] == "места квоты"
+    )
+    assert seats["status"] == "информационно"
+    assert "мест" in seats["detail"]
 
 
 def test_quota_basis_citations_match_pdf():

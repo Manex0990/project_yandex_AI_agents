@@ -214,6 +214,47 @@ def test_a16_two_independent_grounds(monkeypatch, tmp_path):
     assert programs.count(programs[0]) == len(programs), "варианты разных программ"
 
 
+def test_a16_full_match_ranks_chances(monkeypatch):
+    """A1.6: общий конкурс получает ранжирование rank_chances."""
+
+    def fake_find_programs(**kwargs):
+        return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
+
+    def fake_calc_batch(jobs):
+        return [
+            {
+                "status": "ok",
+                "total_score": sum(job["ege_scores"].values()),
+                "breakdown": [],
+                "message": None,
+            }
+            for job in jobs
+        ]
+
+    def fake_rank_batch(programs, ege_scores, campaign, funding):
+        return {
+            (p["university"], p["program"], p["direction"]): {
+                "category": "надёжные",
+                "status": "ok",
+                "reason": "сравнение с проходным баллом 2026",
+            }
+            for p in programs
+        }, 1
+
+    monkeypatch.setattr(orchestrator, "_find_programs", fake_find_programs)
+    monkeypatch.setattr(orchestrator, "_calc_score_batch", fake_calc_batch)
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", fake_rank_batch)
+    result = orchestrator.admission_routes("full_match", admission_profile())
+    general = next(
+        option for option in result["options"] if option["competition"] == "общий"
+    )
+    assert general["ranking"]["category"] == "надёжные"
+    assert result["calls"].count("rank_chances") == 1
+    assert not any(
+        "rank_chances ещё не реализован" in notice for notice in result["notice"]
+    )
+
+
 def test_a16_narrow_question_about_achievements(monkeypatch, tmp_path):
     """A1.6: узкий вопрос об ИД — только calc_score, без find_programs."""
     calls = []
@@ -563,10 +604,9 @@ def test_parse_program_rows_various_formats():
             "категория не определена",
         ],
     ]
-    assert (
-        orchestrator._parse_program_rows("kind: programs\nround: 1\n\n## ЗАМЕЧАНИЯ\n")
-        == (None, [])
-    )
+    assert orchestrator._parse_program_rows(
+        "kind: programs\nround: 1\n\n## ЗАМЕЧАНИЯ\n"
+    ) == (None, [])
 
 
 def test_rank_batch_groups_scales_and_scores(monkeypatch):
@@ -577,19 +617,21 @@ def test_rank_batch_groups_scales_and_scores(monkeypatch):
         captured["items"] = items
         answers = []
         for _, arguments in items:
-            answers.append({
-                "results": [
-                    {
-                        "university": candidate["university"],
-                        "program": candidate["program"],
-                        "direction": candidate["direction"],
-                        "category": "надёжные",
-                        "status": "ok",
-                        "reason": "сопоставимость подтверждена вызывающей стороной",
-                    }
-                    for candidate in arguments["candidates"]
-                ]
-            })
+            answers.append(
+                {
+                    "results": [
+                        {
+                            "university": candidate["university"],
+                            "program": candidate["program"],
+                            "direction": candidate["direction"],
+                            "category": "надёжные",
+                            "status": "ok",
+                            "reason": "сопоставимость подтверждена вызывающей стороной",
+                        }
+                        for candidate in arguments["candidates"]
+                    ]
+                }
+            )
         return answers
 
     monkeypatch.setattr(orchestrator, "_mcp_calls", fake_mcp_calls)
@@ -681,7 +723,9 @@ def test_full_match_ranks_by_history(monkeypatch, tmp_path):
     ranked = [
         option for option in result["options"] if option["competition"] == "общий"
     ]
-    assert ranked and all(option["ranking"] == "надёжные" for option in ranked)
+    assert ranked and all(
+        option["ranking"]["category"] == "надёжные" for option in ranked
+    )
     assert "rank_chances" in result["calls"]
     assert not any("ещё не реализован" in notice for notice in result["notice"])
 
@@ -722,9 +766,10 @@ def test_tool_block_includes_rank_chances(monkeypatch):
     block, _, ranks = orchestrator._tool_data_block(portfolio)
     assert "rank_chances →" in block
     assert "средние" in block and "Тестовый вуз" in block
-    assert ranks[("Тестовый вуз", "Прикладная информатика", "информатика")][
-        "category"
-    ] == "средние"
+    assert (
+        ranks[("Тестовый вуз", "Прикладная информатика", "информатика")]["category"]
+        == "средние"
+    )
 
 
 def test_tool_block_hints_missing_scores(monkeypatch):
@@ -838,18 +883,18 @@ def test_also_considered_rows_from_ranks():
     """Fallback-рубрика (D-42): низшие средние выдачи, секция модели в приоритете."""
     ranks = {
         ("ВШЭ", "Экономика", "Экономика"): {
+            "category": "амбициозные",
             "average_score": 92.5,
             "year": 2025,
-            "ranking": "амбициозные",
         },
         ("РАНХиГС", "Бизнес-информатика", None): {
+            "category": "надёжные",
             "average_score": 74.2,
             "year": 2025,
-            "ranking": "надёжные",
         },
         ("МГУ", "Почвоведение", "Почвоведение"): {"average_score": 79.3, "year": 2025},
         ("ВШЭ", None, "Филология"): {"average_score": 80.1},
-        ("МИФИ", "Без среднего", "Кибернетика"): {"ranking": "средние"},
+        ("МИФИ", "Без среднего", "Кибернетика"): {"category": "средние"},
     }
     rows = orchestrator._also_considered_rows("## СПИСОК\n«Что-то»", ranks)
     assert rows == [

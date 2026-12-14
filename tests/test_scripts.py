@@ -209,7 +209,7 @@ def test_entrance_rules_catalog_match_passes(tmp_path, monkeypatch, capsys):
         write_catalog(tmp_path, [catalog_program()], [catalog_rule()]),
     )
     check_entrance_rules.main()
-    assert "расхождений нет" in capsys.readouterr().out
+    assert "расхождений нет" in capsys.readouterr().out.lower()
 
 
 def test_entrance_rules_reports_mismatched_sets(tmp_path, monkeypatch, capsys):

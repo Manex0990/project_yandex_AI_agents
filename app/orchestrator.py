@@ -255,9 +255,7 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
     ranking = {}
     calls_used = 0
     try:
-        answers = _mcp_calls(
-            [("rank_chances", arguments) for _, arguments in items]
-        )
+        answers = _mcp_calls([("rank_chances", arguments) for _, arguments in items])
         calls_used = len(items)
     except Exception as error:  # noqa: BLE001 — сбой ранжирования деградирует в отсутствие категории
         reason = f"сбой rank_chances: {error}"
@@ -265,18 +263,18 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
             for candidate in arguments["candidates"]:
                 entry = empty_ranking(candidate)
                 entry["reason"] = reason
-                ranking[
-                    (entry["university"], entry["program"], entry["direction"])
-                ] = entry
+                ranking[(entry["university"], entry["program"], entry["direction"])] = (
+                    entry
+                )
         return ranking, 0
     for (basis, arguments), answer in zip(items, answers):
         if "__error__" in answer:
             for candidate in arguments["candidates"]:
                 entry = empty_ranking(candidate)
                 entry["reason"] = f"сбой rank_chances: {answer['__error__']}"
-                ranking[
-                    (entry["university"], entry["program"], entry["direction"])
-                ] = entry
+                ranking[(entry["university"], entry["program"], entry["direction"])] = (
+                    entry
+                )
             continue
         for result in answer.get("results", []):
             key = (
@@ -687,7 +685,7 @@ def _also_considered_rows(programs_text, ranks, limit=4):
                 name,
                 university,
                 f"{score:g}{year_note}",
-                entry.get("ranking") or "категория не определена",
+                entry.get("category") or "категория не определена",
             ]
         )
     return rows
@@ -745,7 +743,7 @@ def _parse_program_rows(reply_text, section="СПИСОК"):
     columns = None
     if lines and "|" in lines[0]:
         columns = [
-            column.strip(" «»\"")
+            column.strip(' «»"')
             for column in lines[0].strip("|").split("|")
             if column.strip()
         ]
@@ -794,7 +792,7 @@ def _parse_program_rows(reply_text, section="СПИСОК"):
                 chance,
             ]
         else:
-            values = [value.strip(" «»\"") for value in line.strip("|").split("|")]
+            values = [value.strip(' «»"') for value in line.strip("|").split("|")]
             values += [""] * (len(columns) - len(values))
             values = values[: len(columns)]
         rows.append(values)
@@ -1035,7 +1033,7 @@ def admission_routes(intent, profile, universities=None):
             rank = ranks.get(key)
             ranking = None
             if rank and rank.get("status") == "ok":
-                ranking = rank.get("category")
+                ranking = rank
             elif rank and rank.get("status") != "ok":
                 notices.append(
                     f"rank_chances ({program.get('university')} "
