@@ -12,6 +12,67 @@ ROOT = Path(__file__).resolve().parents[1]
 SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "Информатика": 89}
 
 
+@pytest.mark.parametrize(
+    ("name", "canonical"),
+    [
+        ("Математика (профиль)", "Математика (профильная)"),
+        ("МАТЕМАТИКА (профильный уровень)", "Математика (профильная)"),
+        ("Математика базового уровня", "Математика (базовая)"),
+        ("Информатика и информационно-коммуникационные технологии (ИКТ)", "Информатика"),
+        ("Русский", "Русский язык"),
+        ("Общество", "Обществознание"),
+        ("Английский", "Английский язык"),
+        ("Немецкий", "Немецкий язык"),
+        ("Французский", "Французский язык"),
+        ("Испанский", "Испанский язык"),
+        ("Китайский", "Китайский язык"),
+        ("Иностранный", "Иностранный язык"),
+    ],
+)
+def test_ege_subject_aliases(name, canonical):
+    from app.mcp_server import ege_subject_key
+
+    assert ege_subject_key(name) == ege_subject_key(canonical)
+
+
+def test_form_math_alias_finds_programs_and_base_is_not_profile(tmp_path, monkeypatch):
+    from app import mcp_server
+
+    monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", tmp_path / "calls.jsonl")
+    filters = {"city": "Москва", "direction": "Информатика и вычислительная техника", "limit": 100}
+    subjects = ["Математика (профиль)", "Физика", "Русский язык", "Информатика"]
+    result = mcp_server.find_programs(**filters, ege_subjects=subjects)
+    canonical = mcp_server.find_programs(
+        **filters, ege_subjects=["Математика (профильная)", *subjects[1:]]
+    )
+    assert result["total"] > 0 and result == canonical
+    assert mcp_server.ege_subject_key("Математика (базовая)") != mcp_server.ege_subject_key(subjects[0])
+    with pytest.raises(ValueError, match="каждый предмет"):
+        mcp_server.calc_score("МГУ", {"Математика (профиль)": 80, "Математика": 90})
+
+
+def test_form_math_alias_through_stdio():
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def check():
+        server = StdioServerParameters(
+            command=sys.executable, args=["-m", "app.mcp_server"],
+            cwd=ROOT, env=dict(os.environ),
+        )
+        async with asyncio.timeout(30), stdio_client(server) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool("find_programs", {
+                    "city": "Москва", "direction": "Информатика и вычислительная техника",
+                    "ege_subjects": ["Математика (профиль)", "Физика", "Русский язык", "Информатика"],
+                })
+                assert not result.is_error
+                assert result.structured_content["total"] > 0
+
+    asyncio.run(check())
+
+
 def test_university_aliases_cover_catalog():
     programs = json.loads((ROOT / "data/catalog/programs.json").read_bytes())
     aliases = json.loads((ROOT / "data/catalog/university_aliases.json").read_bytes())
