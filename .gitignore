@@ -10,12 +10,22 @@ data/logs/*
 data/memory/chats/*
 !data/memory/chats/.gitkeep
 data/memory/portfolio.json
+__pycache__/
+*.py[codz]
+*$py.class
 pycache/
 *.pyc
 .pytest_cache/
 .ruff_cache/
 venv/
 .venv/
+env/
+.idea/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Локальные рабочие файлы
+agent.md
+plan.md
+tz.md

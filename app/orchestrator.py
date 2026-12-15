@@ -1,11 +1,15 @@
 """orchestrator.py — валидатор обмена и цикл «Подборщик ↔ Юрист» (SCHEMA.md, D-09)."""
 
+import asyncio
 import json
+import os
 import re
+import sys
 from pathlib import Path
 
 from app import config
 from app.providers import yandex
+from app.services import sanitizer, scanner
 
 # обязательная секция для каждого типа файла обмена (раздел 2 SCHEMA.md)
 KIND_SECTION = {
@@ -60,7 +64,8 @@ def validate_exchange(text):
             continue
         key, sep, value = line.partition(":")
         if not sep:
-            errors.append(f"строка {number + 1}: в шапке ожидалось «ключ: значение»")
+            errors.append(
+                f"строка {number + 1}: в шапке ожидалось «ключ: значение»")
             continue
         key = key.strip()
         if key not in HEADER_FIELDS:
@@ -82,9 +87,11 @@ def validate_exchange(text):
 
     round_value = fields.get("round", "")
     if not round_value.isdigit():
-        errors.append(f"round: ожидается целое число 1…{config.MAX_ROUNDS} (D-09)")
+        errors.append(
+            f"round: ожидается целое число 1…{config.MAX_ROUNDS} (D-09)")
     elif not 1 <= int(round_value) <= config.MAX_ROUNDS:
-        errors.append(f"round: допустимо 1…{config.MAX_ROUNDS}, получено {round_value}")
+        errors.append(
+            f"round: допустимо 1…{config.MAX_ROUNDS}, получено {round_value}")
 
     if section is not None and lines[body_start].strip() != section:
         errors.append(f"первая секция должна быть «{section}»")
@@ -99,46 +106,67 @@ def validate_exchange(text):
     return errors
 
 
-def _find_programs(subjects=None, budget=None, city=None, direction=None):
-    """Инструмент find_programs: подбор программ по фильтрам (ТЗ 2-3, B2.2).
+def _mcp_call(tool, arguments):
+    """Вызов инструмента MCP-сервера через stdio-клиент (ТЗ 3-1, D-35)."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
 
-    Реализация — app/mcp_server.py Александра; контракт его параметров:
-    ege_subjects (список предметов), city, funding («budget»/«paid»),
-    direction. Портфельный бюджет (true/false) отображается на funding.
-    Таймаут MCP_TIMEOUT_SEC применит вызов через MCP-клиент (ТЗ 2-3).
+    async def call():
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "app.mcp_server"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ),
+        )
+        async with (
+            asyncio.timeout(config.MCP_TIMEOUT_SEC),
+            stdio_client(server) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            answer = await session.call_tool(tool, arguments)
+            if answer.is_error:
+                raise RuntimeError(answer.content[0].text)
+            return answer.structured_content
+
+    return asyncio.run(call())
+
+
+def _find_programs(subjects=None, budget=None, city=None, direction=None):
+    """Инструмент find_programs: подбор программ по фильтрам (B2.2, stdio).
+
+    Реализация — MCP-сервер Александра (app/mcp_server.py): портфельный
+    бюджет отображается на funding, таймаут — MCP_TIMEOUT_SEC (D-35).
     """
-    try:
-        from app.mcp_server import find_programs
-    except ImportError:
-        return "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён."
     funding = None if budget is None else ("budget" if budget else "paid")
     try:
-        return find_programs(
-            ege_subjects=subjects,
-            city=city,
-            funding=funding,
-            direction=direction,
+        return _mcp_call(
+            "find_programs",
+            {
+                "ege_subjects": subjects,
+                "city": city,
+                "funding": funding,
+                "direction": direction,
+            },
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
         return f"СБОЙ ИНСТРУМЕНТА find_programs: {error}"
 
 
 def _calc_score(university, ege_scores, achievements=None, year=2026, funding="budget"):
-    """Инструмент calc_score: сумма баллов с достижениями по корпусу (ТЗ 3-1, B2.3)."""
+    """Инструмент calc_score: сумма баллов с достижениями по корпусу (B2.3, stdio)."""
     try:
-        from app.mcp_server import calc_score
-    except ImportError:
-        return {
-            "status": "unknown",
-            "message": "ИНСТРУМЕНТ НЕДОСТУПЕН: MCP-сервер ещё не подключён.",
-            "university": university,
-            "total_score": None,
-            "breakdown": [],
-            "unconfirmed_achievements": list(achievements or ()),
-        }
-    try:
-        return calc_score(university, ege_scores, achievements, year=year, funding=funding)
-    except Exception as error:
+        return _mcp_call(
+            "calc_score",
+            {
+                "university": university,
+                "ege_scores": ege_scores,
+                "achievements": achievements,
+                "year": year,
+                "funding": funding,
+            },
+        )
+    except Exception as error:  # noqa: BLE001 — сбой инструмента деградирует ответ, не падает (ТЗ 3-7)
         return {
             "status": "unknown",
             "message": f"сбой инструмента calc_score: {error}",
@@ -147,6 +175,71 @@ def _calc_score(university, ege_scores, achievements=None, year=2026, funding="b
             "breakdown": [],
             "unconfirmed_achievements": list(achievements or ()),
         }
+
+
+_corpus = None
+
+
+def _corpus_search():
+    """Поиск по корпусу для Юриста: гибрид с фолбэком на BM25 (B1.5)."""
+    global _corpus
+    if _corpus is None:
+        from app.search import load_search
+
+        _corpus = load_search()
+    return _corpus
+
+
+def _corpus_block(programs, year=2026):
+    """Блок «ЧАНКИ КОРПУСА» для ДАННЫХ Юриста (ТЗ 3-1, B3.4).
+
+    По каждому вузу списка — CorpusSearch.lookup (SCHEMA.md, раздел 7);
+    имя каталога переводится в имя корпуса по university_aliases.json
+    Александра. Чанк несёт метаданные «вуз → документ → страницы»; сканер
+    помечает инъекции, санитайзер экранирует текст отступом. «данных нет» —
+    валидная строка блока.
+    """
+    universities = []
+    for program in programs:
+        name = program.get("university")
+        if name and name not in universities:
+            universities.append(name)
+    if not universities:
+        return "список программ пуст — правила не искались"
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH
+
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    lines = []
+    for name in universities[:3]:
+        alias = next(
+            (item for item in aliases if item["university"] == name), None)
+        corpus_name = alias["chunk"] if alias and alias.get("chunk") else name
+        first = next(program for program in programs if program.get(
+            "university") == name)
+        query = (
+            f"Поступление в {corpus_name} на программу «{first.get('program')}» "
+            "в 2026 году: предметы ЕГЭ, минимальные баллы, условия приёма"
+        )
+        answer = _corpus_search().lookup(query, university=corpus_name, year=year)
+        if answer.get("status") != "ok":
+            lines.append(f"{name}: {answer.get('message', 'данных нет')}")
+            continue
+        for chunk in answer["chunks"]:
+            marks = scanner.scan_text(chunk["text"])
+            mark = f" [ПОМЕТКА СКАНЕРА: {', '.join(marks)}]" if marks else ""
+            pages = chunk.get("page_start")
+            page_end = chunk.get("page_end")
+            if pages is None:
+                tail = "страницы не подтверждены"
+            elif page_end in (None, pages):
+                tail = f"стр. {pages}"
+            else:
+                tail = f"стр. {pages}–{page_end}"
+            lines.append(
+                f"{chunk['university']} → {chunk['document']} → {tail}{mark}\n"
+                + sanitizer.sanitize(chunk["text"])
+            )
+    return "\n\n".join(lines)
 
 
 def _portfolio_filters(portfolio_text):
@@ -167,12 +260,16 @@ def _portfolio_filters(portfolio_text):
 
 
 def _tool_data_block(portfolio_text):
-    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика.
+    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика и найденные программы.
 
-    В блок идёт find_programs; расчёт и ранжирование — в admission_routes.
+    find_programs вызывается до цикла (ТЗ 3-1); найденные программы идут
+    в ЧАНКИ КОРПУСА Юриста. calc_score и rank_chances вызываются в маршрутах
+    намерений (admission_routes, ТЗ 3-6).
     """
     filters = _portfolio_filters(portfolio_text)
-    return f"find_programs → {_find_programs(**filters)}"
+    answer = _find_programs(**filters)
+    programs = answer.get("programs", []) if isinstance(answer, dict) else []
+    return f"find_programs → {answer}", programs
 
 
 def _strip_fences(text):
@@ -225,14 +322,20 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
         portfolio_text = json.dumps(portfolio, ensure_ascii=False)
     total_tokens = 0
     steps = {"searcher.md": 0, "layer.md": 0}
-    _, errors = _write_exchange("request", 1, f"## ЗАПРОС\n{request_text.strip()}")
+    _, errors = _write_exchange(
+        "request", 1, f"## ЗАПРОС\n{request_text.strip()}")
     if errors:
         return {
             "rounds_used": 0,
             "stop_reason": f"invalid_request: {'; '.join(errors)}",
             "total_tokens": 0,
         }
-    tool_block = _tool_data_block(portfolio_text)
+    tool_block, found_programs = _tool_data_block(portfolio_text)
+    campaign_year = 2026
+    declared = re.search(r"20\d{2}", portfolio_text)
+    if declared:
+        campaign_year = int(declared.group(0))
+    corpus_block = _corpus_block(found_programs, campaign_year)
     stop_reason = "max_rounds"
     rounds_used = 0
     for round_no in range(1, config.MAX_ROUNDS + 1):
@@ -271,7 +374,7 @@ def run_cycle(request_text, portfolio_text="", portfolio=None):
         layer_data = (
             f"Текущий раунд: {round_no}\n\n"
             f"СПИСОК ПРОГРАММ (programs.md):\n{programs_text}\n\n"
-            "ЧАНКИ КОРПУСА:\n(не переданы — поиск подключается позже, B1.4)\n"
+            f"ЧАНКИ КОРПУСА:\n{corpus_block}\n"
         )
         answer, tokens = _ask("layer.md", layer_data)
         total_tokens += tokens
@@ -370,7 +473,8 @@ def _rank_chances(score, program):
         from app.mcp_server import rank_chances
     except ImportError:
         return None
-    confirmed = score.get("status") == "ok" and score.get("total_score") is not None
+    confirmed = score.get("status") == "ok" and score.get(
+        "total_score") is not None
     candidate = {
         "university": program.get("university"),
         "direction": program.get("direction"),
@@ -380,7 +484,8 @@ def _rank_chances(score, program):
         "admission_status": "допущен" if confirmed else "не подтверждено",
         "comparison_confirmed": confirmed,
     }
-    result = rank_chances(score.get("total_score"), "entrance_exam_sum", [candidate])
+    result = rank_chances(score.get("total_score"),
+                          "entrance_exam_sum", [candidate])
     return result["results"][0]
 
 
@@ -400,7 +505,8 @@ def admission_routes(intent, profile, universities=None):
     notices = []
     ege_scores = dict(profile.get("ege_scores") or {})
     achievements = list(profile.get("individual_achievements") or [])
-    grounds = [str(ground).lower() for ground in profile.get("declared_grounds") or ()]
+    grounds = [str(ground).lower()
+               for ground in profile.get("declared_grounds") or ()]
     olympiads = [
         item for item in profile.get("olympiads") or () if isinstance(item, dict)
     ]
@@ -435,7 +541,8 @@ def admission_routes(intent, profile, universities=None):
             if key in seen:
                 if source and seen[key].get("source") != source:
                     conflicts.add(key)
-                    merged = seen[key].get("sources") or [seen[key].get("source")]
+                    merged = seen[key].get("sources") or [
+                        seen[key].get("source")]
                     seen[key]["sources"] = list(merged) + [source]
                     notices.append(
                         f"конфликт источников для «{program.get('program')}» "
@@ -487,10 +594,12 @@ def admission_routes(intent, profile, universities=None):
             )
 
     if intent == "full_match":
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [item.lower()
+                       for item in profile.get("funding_preferences") or ()]
         pay_online = "paid" in preferences
         if not pay_online:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences")
         kept, conflicts = candidates(funding=None)
         for program in kept:
             key = (program.get("university"), program.get("program"))
@@ -634,7 +743,8 @@ def admission_routes(intent, profile, universities=None):
             score = _calc_score(university, ege_scores, achievements)
             state = "confirmed" if score.get("status") == "ok" else "unknown"
             if score.get("status") != "ok":
-                notices.append(f"calc_score ({university}): {score.get('message')}")
+                notices.append(
+                    f"calc_score ({university}): {score.get('message')}")
             citations = [
                 item["citation"]["source"]
                 for item in score.get("breakdown") or []
@@ -659,9 +769,11 @@ def admission_routes(intent, profile, universities=None):
             notices.append("укажите вузы для расчёта ИД (universities)")
 
     if intent == "paid":
-        preferences = [item.lower() for item in profile.get("funding_preferences") or ()]
+        preferences = [item.lower()
+                       for item in profile.get("funding_preferences") or ()]
         if "paid" not in preferences:
-            notices.append("платные варианты пропущены — платное вне funding_preferences")
+            notices.append(
+                "платные варианты пропущены — платное вне funding_preferences")
         kept, conflicts = candidates(funding="paid")
         for program in kept:
             calls.append("cost")
@@ -688,4 +800,3 @@ def admission_routes(intent, profile, universities=None):
         "options": options,
         "notice": notices,
     }
-
