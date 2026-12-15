@@ -8,9 +8,9 @@ programs_bp = Blueprint("programs", __name__)
 
 # категории шансов из ранжирования rank_chances (ТЗ 3-2 Александра)
 _RANKING_CATEGORIES = {
-    "надёжная": "reliable",
-    "средняя": "medium",
-    "амбициозная": "ambitious",
+    "надёжные": "reliable",
+    "средние": "medium",
+    "амбициозные": "ambitious",
 }
 _CATEGORY_ORDER = {"reliable": 0, "medium": 1, "ambitious": 2}
 
