@@ -815,6 +815,20 @@ def test_write_exchange_honest_invalid_without_section(monkeypatch, tmp_path):
     assert "## СПИСОК" not in text
 
 
+def test_write_exchange_answer_without_list(monkeypatch, tmp_path):
+    """Справочный вопрос (D-48): ОТВЕТ без СПИСОК — плейсхолдер в контракте."""
+    monkeypatch.setattr(orchestrator, "EXCHANGE", tmp_path)
+    answer = (
+        "## ОТВЕТ\nПобеда во ВсОШ даёт особые права: БВИ или 100 баллов.\n"
+        "В чанках ВШЭ конкретных льгот не найдено — данных нет.\n"
+    )
+    text, errors = orchestrator._write_exchange("programs", 1, answer)
+    assert errors == []
+    assert "Справочный вопрос" in text and "## ОТВЕТ" in text
+    columns, rows = orchestrator._parse_program_rows(text)
+    assert rows == [["Справочный вопрос: ответ в секции «ОТВЕТ» ниже", "", "", ""]]
+
+
 def test_parse_program_rows_also_section():
     """Рубрика «ТАКЖЕ РАССМОТРИТЕ» парсится отдельно от СПИСОК (D-42)."""
     reply = (
@@ -877,6 +891,44 @@ def test_run_cycle_retries_when_searcher_lost_section(monkeypatch, tmp_path):
     assert searcher_calls == 2
     assert result["stop_reason"] == "no_claims"
     assert "Тестовая программа" in result["reply"]
+
+
+def test_latest_cost_prefers_2026_tariff():
+    """Цена карточки: тариф latest_tuition 2026 важнее исторического приёма (D-44)."""
+    program = {
+        "latest_tuition": {
+            "year": 2026,
+            "amount_rub_per_year": 350000,
+            "basis": "current",
+        },
+        "admissions": {"2024": {"paid": {"tuition_rub_per_year": 210000}}},
+    }
+    assert orchestrator._latest_cost(program) == {
+        "year": 2026,
+        "rub": 350000,
+        "basis": "current",
+    }
+    program.pop("latest_tuition")
+    assert orchestrator._latest_cost(program) == {
+        "year": "2024",
+        "rub": 210000,
+        "basis": "historical",
+    }
+    assert orchestrator._latest_cost({}) is None
+
+
+def test_extract_answer_text():
+    """Секция «## ОТВЕТ» — текст справочного ответа (D-48); без секции — пусто."""
+    reply = (
+        "kind: programs\nround: 1\n\n## СПИСОК\n"
+        "1. «Прикладная информатика», ВШЭ — 87.5, категория не определена\n\n"
+        "## ОТВЕТ\nПобеда во ВсОШ даёт особые права: БВИ или 100 баллов.\n"
+        "В чанках ВШЭ конкретных льгот не найдено — данных нет.\n"
+    )
+    text = orchestrator._extract_answer_text(reply)
+    assert "особые права" in text and "данных нет" in text
+    assert "## " not in text
+    assert orchestrator._extract_answer_text("## СПИСОК\n«Программа»") == ""
 
 
 def test_also_considered_rows_from_ranks():

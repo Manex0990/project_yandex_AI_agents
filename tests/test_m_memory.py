@@ -22,14 +22,25 @@ def test_portfolio_example_valid():
     assert validate_portfolio(portfolio_example()) == []
 
 
+def test_portfolio_without_city_and_direction_valid():
+    """Город и направление необязательны (D-47): пользователь ищет, куда подходит."""
+    data = portfolio_example()
+    data.pop("city", None)
+    data.pop("direction", None)
+    assert validate_portfolio(data) == []
+    data.update(city=None, direction=None)
+    assert validate_portfolio(data) == []
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
         lambda data: data["benefits"].append("bonus_points"),
         lambda data: data.update(status="черновик"),
         lambda data: data["ege_scores"].update({"математика": "78"}),
+        lambda data: data.update(city=123),
     ],
-    ids=["unknown_benefit", "unknown_field", "score_not_int"],
+    ids=["unknown_benefit", "unknown_field", "score_not_int", "city_not_string"],
 )
 def test_broken_portfolio_rejected(mutation):
     data = portfolio_example()

@@ -728,12 +728,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 "",
                 sources
             );
-            if (programRows.length > 0) {
+            const answerText = finalData?.answer_text || "";
+            if (answerText) {
+                resultNode.querySelector("p").textContent = answerText;
+            }
+            if (programRows.length > 0 && !answerText) {
                 resultNode.querySelector("p").textContent = "Подобранные программы:";
                 resultNode.insertBefore(
                     buildProgramsTable(programTable),
                     resultNode.querySelector(".message-sources")
                 );
+                resultNode.appendChild(buildReplySource(finalData.reply));
+            } else if (answerText) {
                 resultNode.appendChild(buildReplySource(finalData.reply));
             }
             const alsoTable = finalData?.also_considered;

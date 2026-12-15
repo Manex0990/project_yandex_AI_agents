@@ -412,8 +412,9 @@ def _portfolio_filters(portfolio_text):
             subject.replace(" (профиль)", "") for subject in portfolio["ege_scores"]
         ]
     for key in ("budget", "city", "direction"):
-        if key in portfolio:
-            filters[key] = portfolio[key]
+        value = portfolio.get(key)
+        if value:
+            filters[key] = value
     return filters
 
 
@@ -506,9 +507,24 @@ def _write_exchange(kind, round_no, body):
     text = _strip_fences(body.strip())
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     target = KIND_SECTION[kind]
-    index = text.find(target)
-    if index != -1:
-        text = text[index:]
+    match = re.search(re.escape(target), text, re.IGNORECASE)
+    if match:
+        text = target + text[match.end():]
+    if kind == "programs" and "## СПИСОК" not in text and "## ОТВЕТ" in text:
+        # справочный вопрос (D-48): модель отвечает текстом без списка —
+        # СПИСОК обязателен контрактом, плейсхолдер вместо выдуманной строки
+        text = (
+            "## СПИСОК\nСправочный вопрос: ответ в секции «ОТВЕТ» ниже\n\n"
+            + text
+        )
+    if kind == "remarks" and not re.search(r"##\s*ЗАМЕЧАНИЯ", text, re.IGNORECASE):
+        # свободный текст Юриста вне формата замечаний: сохраняем дословно
+        # с честной пометкой, а не превращаем в выдуманные претензии
+        text = (
+            "## ЗАМЕЧАНИЯ\nЮрист вернул ответ вне формата замечаний — "
+            "проверка не завершена, данных нет по условиям вне чанков.\n\n"
+            + text
+        )
     text = f"kind: {kind}\nround: {round_no}\n\n{text}\n"
     errors = validate_exchange(text)
     if errors:
@@ -602,7 +618,9 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
         total_tokens += tokens
         steps["searcher.md"] += 1
         programs_text, errors = _write_exchange("programs", round_no, answer)
-        if errors and any("нет секции" in item for item in errors):
+        if errors and any(
+            "нет секции" in item or "первая секция" in item for item in errors
+        ):
             # GLM 5.4 иногда отдаёт пустой контент, израсходовав лимит на
             # размышления: повторный вызов вместо заглушки пользователю
             answer, tokens = _ask_role(
@@ -638,6 +656,17 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
         total_tokens += tokens
         steps["layer.md"] += 1
         remarks_text, errors = _write_exchange("remarks", round_no, answer)
+        if errors and steps["layer.md"] < config.MAX_STEPS:
+            # qwen часто пишет вне формата замечаний: один повторный вызов
+            answer, tokens = _ask_role(
+                "layer.md",
+                layer_data,
+                emit=emit,
+                status="повторяет проверку условий…",
+            )
+            total_tokens += tokens
+            steps["layer.md"] += 1
+            remarks_text, errors = _write_exchange("remarks", round_no, answer)
         if errors:
             return {
                 "rounds_used": round_no,
@@ -659,6 +688,7 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
         "sources": citations[:5],
         "ranking": ranks,
         "also_considered": _also_considered_rows(programs_text, ranks),
+        "answer_text": _extract_answer_text(programs_text),
     }
 
 
@@ -689,6 +719,14 @@ def _also_considered_rows(programs_text, ranks, limit=4):
             ]
         )
     return rows
+
+
+def _extract_answer_text(reply_text):
+    """Секция «## ОТВЕТ» Подборщика — текст на справочный вопрос (D-48)."""
+    found = re.search(r"## ОТВЕТ\s*\n(.*?)(?:\n\s*\n## |\Z)", reply_text, re.DOTALL)
+    if found is None:
+        return ""
+    return found.group(1).strip()
 
 
 def run_cycle(request_text, portfolio_text="", portfolio=None):
@@ -859,12 +897,26 @@ def _admission_option(
 
 
 def _latest_cost(program):
-    """Стоимость последнего платного приёма из каталога (D-22); нет данных — None."""
+    """Стоимость платного обучения в год: тариф 2026 из find_programs
+    (latest_tuition, D-44) или последний платный приём каталога (D-22);
+    нет данных — None."""
+    tuition = program.get("latest_tuition") or {}
+    amount = tuition.get("amount_rub_per_year")
+    if isinstance(amount, int) and amount > 0:
+        return {
+            "year": tuition.get("year"),
+            "rub": amount,
+            "basis": tuition.get("basis") or "historical",
+        }
     admissions = program.get("admissions") or {}
     for year in sorted(admissions, reverse=True):
         paid = admissions[year].get("paid")
         if paid and paid.get("tuition_rub_per_year") is not None:
-            return {"year": year, "rub": paid["tuition_rub_per_year"]}
+            return {
+                "year": year,
+                "rub": paid["tuition_rub_per_year"],
+                "basis": "historical",
+            }
     return None
 
 
@@ -901,21 +953,35 @@ def admission_routes(intent, profile, universities=None):
         subjects = (list(ege_scores) or None) if with_subjects else None
         cities = profile.get("cities") or [profile.get("city")]
         directions = profile.get("directions") or [profile.get("direction")]
-        programs = []
         budget_by_funding = {"budget": True, "paid": False}
-        for city in cities:
-            for direction in directions:
-                answer = _find_programs(
-                    subjects=subjects,
-                    budget=budget_by_funding.get(funding),
-                    city=city,
-                    direction=direction,
-                    limit=100,
-                )
-                if isinstance(answer, dict):
-                    programs.extend(answer.get("programs", []))
-                else:
-                    notices.append(f"find_programs: {answer}")
+
+        def fetch(subjects_filter):
+            rows = []
+            for city in cities:
+                for direction in directions:
+                    answer = _find_programs(
+                        subjects=subjects_filter,
+                        budget=budget_by_funding.get(funding),
+                        city=city,
+                        direction=direction,
+                        limit=100,
+                    )
+                    if isinstance(answer, dict):
+                        rows.extend(answer.get("programs", []))
+                    else:
+                        notices.append(f"find_programs: {answer}")
+            return rows
+
+        programs = fetch(subjects)
+        if not programs and subjects:
+            # D-38: предметный фильтр снимается — наборы ЕГЭ пользователя
+            # не совпали с подтверждёнными наборами каталога 2026
+            notices.append(
+                "предметный фильтр снят: подтверждённые наборы ЕГЭ для этих "
+                "городов/направлений в каталоге отсутствуют; наборы предметов "
+                "проверит Юрист по чанкам корпуса"
+            )
+            programs = fetch(None)
         kept = []
         conflicts = set()
         seen = {}
@@ -1012,11 +1078,7 @@ def admission_routes(intent, profile, universities=None):
         if campaign_match:
             campaign = int(campaign_match.group(0))
         ranks, rank_calls = _rank_chances_batch(
-            [
-                program
-                for program, score in zip(kept, scores)
-                if score.get("status") == "ok"
-            ],
+            kept,
             ege_scores,
             campaign,
             "budget",
@@ -1071,6 +1133,7 @@ def admission_routes(intent, profile, universities=None):
                         "breakdown": score.get("breakdown"),
                     },
                     ranking=ranking,
+                    cost=_latest_cost(program),
                 )
             )
             quota_conditions = (

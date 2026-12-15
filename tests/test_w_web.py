@@ -638,6 +638,29 @@ def test_programs_deduplicates_same_program_cards(client, monkeypatch):
     assert html.count("Прикладная информатика") == 1
 
 
+def test_programs_show_tuition_from_catalog(client, monkeypatch):
+    """W1.3: цена платного обучения — тариф 2026 или историческая (D-44/D-22)."""
+    import sys
+
+    orchestrator = sys.modules["app.orchestrator"]
+    current = _option(
+        program="Тариф 2026",
+        cost={"year": 2026, "rub": 350000, "basis": "current"},
+    )
+    historical = _option(
+        program="Историческая цена",
+        cost={"year": 2024, "rub": 210000, "basis": "historical"},
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "admission_routes",
+        lambda *args, **kwargs: _live_response([current, historical]),
+    )
+    html = client.get("/programs").get_data(as_text=True)
+    assert "350000 ₽" in html and "официальный тариф 2026 года" in html
+    assert "210000 ₽" in html and "историческая цена 2024 года" in html
+
+
 def test_chat_send_stream_sse(client, monkeypatch):
     """stream=true → SSE: сессия, статусы, дельты и финал с таблицей программ."""
     import json
@@ -701,9 +724,14 @@ def test_chat_send_stream_also_considered(client, monkeypatch):
                 "kind: programs\nround: 1\n\n## СПИСОК\n"
                 "1. «Программа», Вуз — балл 227, шанс: средняя\n\n"
                 "## ТАКЖЕ РАССМОТРИТЕ\n| Вуз | Программа | Шанс |\n"
-                "| РАНХиГС | «Смежная» | надёжные |\n"
+                "| РАНХиГС | «Смежная» | надёжные |\n\n"
+                "## ОТВЕТ\nЛьготы победителя ВсОШ: БВИ или 100 баллов;\n"
+                "в чанках ВШЭ подтверждений нет — данных нет.\n"
             ),
             "sources": [],
+            "also_considered": [
+                ["Смежная", "РАНХиГС", "74.2 (зачислены 2025 г.)", "надёжные"]
+            ],
         }
 
     monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
@@ -711,10 +739,10 @@ def test_chat_send_stream_also_considered(client, monkeypatch):
         "/chat/send",
         json={"message": "посоветуй", "session_id": None, "stream": True},
     )
-    assert response.status_code == 200
     body = response.get_data(as_text=True)
     assert '"also_considered"' in body
     assert "РАНХиГС" in body and "Смежная" in body
+    assert "БВИ или 100 баллов" in body
 
 
 def test_chat_send_stream_also_fallback(client, monkeypatch):

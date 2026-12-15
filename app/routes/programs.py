@@ -6,10 +6,14 @@ from flask import Blueprint, render_template
 
 programs_bp = Blueprint("programs", __name__)
 
-# категории шансов из ранжирования rank_chances (ТЗ 3-2 Александра)
+# категории шансов rank_chances — множественное число; единственное —
+# алиас старых ответов инструмента
 _RANKING_CATEGORIES = {
+    "надёжные": "reliable",
     "надёжная": "reliable",
+    "средние": "medium",
     "средняя": "medium",
+    "амбициозные": "ambitious",
     "амбициозная": "ambitious",
 }
 _CATEGORY_ORDER = {"reliable": 0, "medium": 1, "ambitious": 2}
@@ -76,6 +80,8 @@ def _option_to_card(option):
         "category": _RANKING_CATEGORIES.get(ranking),
         "chance": ranking,
         "cost": cost.get("rub"),
+        "cost_year": cost.get("year"),
+        "cost_basis": cost.get("basis"),
         "competition": option.get("competition"),
         "conditions": conditions,
         "sources": sources,

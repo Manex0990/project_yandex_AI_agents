@@ -236,6 +236,7 @@ def _chat_send_stream(data, message):
         "reply": reply,
         "sources": _citation_items(sources),
         "programs": {"columns": columns, "rows": rows},
+        "answer_text": result.get("answer_text") or "",
         "session_id": session_id,
     }
     if also_rows:

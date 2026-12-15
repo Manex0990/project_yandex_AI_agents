@@ -47,10 +47,16 @@
         </div>
 
         <div class="metric">
-            <span class="metric-label">Стоимость в год</span>
+            <span class="metric-label">Стоимость платного обучения в год</span>
             {% if program.cost is not none %}
             <strong class="metric-value">{{ program.cost }} ₽</strong>
+            {% if program.cost_basis == 'current' %}
+            <span class="metric-note">официальный тариф {{ program.cost_year }} года</span>
+            {% elif program.cost_year %}
+            <span class="metric-note">историческая цена {{ program.cost_year }} года</span>
+            {% else %}
             <span class="metric-note">договорная основа</span>
+            {% endif %}
             {% else %}
             <strong class="metric-value empty">Данных нет</strong>
             {% endif %}

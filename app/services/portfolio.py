@@ -15,9 +15,11 @@ PORTFOLIO_FIELDS = (
     "olympiads",
     "benefits",
     "budget",
-    "city",
-    "direction",
 )
+
+# city и direction пользователь может не указывать — он как раз ищет,
+# куда подходит по баллам (D-47); None и пустая строка — отсутствие
+PORTFOLIO_OPTIONAL_FIELDS = ("city", "direction")
 
 # типы льгот — фиксированный перечень; новая льгота — запись в DECISIONS.md
 BENEFIT_TYPES = ("special_right", "target_training", "special_quota")
@@ -46,7 +48,11 @@ def validate_portfolio(data):
     if not isinstance(data, dict):
         return ["портфель должен быть JSON-объектом"]
 
-    known = set(PORTFOLIO_FIELDS) | set(V2_FIELDS)
+    known = (
+        set(PORTFOLIO_FIELDS)
+        | set(V2_FIELDS)
+        | set(PORTFOLIO_OPTIONAL_FIELDS)
+    )
     for key in data:
         if key not in known:
             errors.append(
@@ -146,9 +152,10 @@ def validate_portfolio(data):
         errors.append("funding_preferences: ожидались значения budget или paid")
     if not isinstance(data.get("budget"), bool):
         errors.append("budget: ожидался true или false")
-    for key in ("city", "direction"):
-        if not isinstance(data.get(key), str):
-            errors.append(f"{key}: ожидалась строка")
+    for key in PORTFOLIO_OPTIONAL_FIELDS:
+        value = data.get(key)
+        if value is not None and not isinstance(value, str):
+            errors.append(f"{key}: ожидалась строка или null")
 
     return errors
 
