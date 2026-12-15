@@ -10,6 +10,7 @@ from flask import (
     Blueprint,
     Response,
     jsonify,
+    redirect,
     render_template,
     request,
     stream_with_context,
@@ -79,6 +80,9 @@ def _get_or_create_session(session_id, title="Новый диалог"):
         return session_id
     return chat_store.create_dialog(name=title)
 
+@chat_bp.route("/")
+def default_path():
+    return redirect("/chat", code=302)
 
 @chat_bp.route("/chat")
 def chat():
