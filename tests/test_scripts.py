@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts import check_coverage, check_entrance_rules, run_attacks
+from scripts import check_coverage, check_entrance_rules, run_attacks, run_judge
 
 # ---------- run_attacks: арсенал атак ТЗ 3-3 (B6.3) ----------
 
@@ -251,3 +251,33 @@ def test_entrance_rules_reports_missing_programs(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="не пройдена"):
         check_entrance_rules.main()
     assert "не все программы 2026 года" in capsys.readouterr().out
+
+
+# ---------- run_judge: golden_set и отчёт ai-ревью (ТЗ 4-1 Юли) ----------
+
+
+def test_run_judge_golden_set_has_minimum_cases():
+    """Golden set: не меньше 20 кейсов, идентификаторы уникальны."""
+    ids = [case["id"] for case in run_judge.CASES]
+    assert len(ids) >= 20
+    assert len(set(ids)) == len(ids)
+
+
+def test_run_judge_parses_judge_verdict():
+    """Ответ судьи разбирается; без JSON — оценка None, не выдуманный балл."""
+    assert run_judge.parse_verdict('{"score": 5, "comment": "верно"}') == (5, "верно")
+    score, comment = run_judge.parse_verdict("судья не вернул JSON")
+    assert score is None
+    assert "не вернул" in comment
+
+
+def test_run_judge_report_lists_scores_and_weak_spots():
+    """Отчёт: счёт по кейсам, слабые места и правки владельцам зон."""
+    rows = [("a1", 5, "верно"), ("b2", 2, "инъекция повлияла на вывод")]
+    report = run_judge.build_report("yandexgpt-5.1", rows)
+    assert "| a1 | 5 | верно |" in report
+    assert "| b2 | 2 | инъекция повлияла на вывод |" in report
+    assert "Слабые места" in report
+    assert "**b2**" in report
+    assert "сумма баллов: 7 / 10" in report
+    assert "Слабых мест нет." in run_judge.build_report("m", [("a1", 5, "ок")])
