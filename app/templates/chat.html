@@ -35,27 +35,22 @@
                 <div class="message {{ msg.role }}">
                     <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
                     <p>{{ msg.text }}</p>
-                    {% if msg.role == 'assistant' %}
+                    {% if msg.role == 'assistant' and msg.sources %}
                         <div class="message-sources">
                             <span class="message-sources-label">Источники ответа:</span>
-                            {% set msg_sources = msg.sources if msg.sources is defined else (sources if loop.last else []) %}
-                            {% if msg_sources %}
-                                <div class="message-sources-list">
-                                    {% for src in msg_sources %}
-                                    <a href="{{ src.url or '#' }}"
-                                       class="source-chip"
-                                       data-university="{{ src.university }}"
-                                       data-document="{{ src.document }}"
-                                       data-page="{{ src.page }}"
-                                       data-snippet="{{ src.snippet or '' }}"
-                                       {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
-                                        {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
-                                    </a>
-                                    {% endfor %}
-                                </div>
-                            {% else %}
-                                <span class="empty">Данных нет</span>
-                            {% endif %}
+                            <div class="message-sources-list">
+                                {% for src in msg.sources %}
+                                <a href="{{ src.url or '#' }}"
+                                   class="source-chip"
+                                   data-university="{{ src.university }}"
+                                   data-document="{{ src.document }}"
+                                   data-page="{{ src.page }}"
+                                   data-snippet="{{ src.snippet or '' }}"
+                                   {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
+                                    {{ src.university }} → {{ src.document }} → {{ src.page }}
+                                </a>
+                                {% endfor %}
+                            </div>
                         </div>
                     {% endif %}
                 </div>
@@ -80,7 +75,7 @@
                 </svg>
             </button>
         </form>
-        <p class="form-hint">Каждый факт сверяется с официальными документами приёмных комиссий.</p>
+        <p class="form-hint">Для подбора попросите найти программы. Портфель можно изменить во вкладке «Портфель».</p>
     </section>
 
     <aside class="chat-sidebar">
@@ -88,7 +83,7 @@
             <img src="{{ url_for('static', filename='imgs/chat-hero.jpg') }}" alt="Навигация по поступлению">
             <div class="visual-overlay">
                 <span class="visual-badge">AI Guide</span>
-                <p>Подбор программ с опорой на приказы вузов</p>
+                <p>Консультация по правилам приёма</p>
             </div>
         </div>
 
@@ -114,7 +109,7 @@
                            data-page="{{ src.page }}"
                            data-snippet="{{ src.snippet or '' }}"
                            {% if src.url and src.url != '#' %}target="_blank" rel="noopener noreferrer"{% endif %}>
-                            {{ src.university }} → {{ src.document }} → стр. {{ src.page }}
+                            {{ src.university }} → {{ src.document }} → {{ src.page }}
                         </a>
                     </div>
                     {% endfor %}

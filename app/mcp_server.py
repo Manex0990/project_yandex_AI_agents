@@ -1424,20 +1424,24 @@ def read_fees():
     return json.loads(FEES_PATH.read_bytes())
 
 
-def fee_records(university, program_code, program):
+def fee_records(university, program_code, program, *, fees=None):
     rows = [
         row
-        for row in read_fees()
+        for row in (read_fees() if fees is None else fees)
         if row["university"] == university and row["program_code"] == program_code
     ]
     if program:
-        exact = [row for row in rows if normalize(row["program"]) == normalize(program)]
+        exact = [
+            row
+            for row in rows
+            if normalize(row.get("program") or "") == normalize(program)
+        ]
         if exact:
             return exact
         rows = [
             row
             for row in rows
-            if normalize(row["program"]).startswith(normalize(program))
+            if normalize(row.get("program") or "").startswith(normalize(program))
         ]
     return rows
 

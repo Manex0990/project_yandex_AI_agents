@@ -39,7 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (modalSourceUni) modalSourceUni.textContent = src.university || "Первоисточник";
         if (modalSourceTitle) modalSourceTitle.textContent = src.document || "Документ приёмной комиссии";
-        if (modalSourceMeta) modalSourceMeta.textContent = `Страница документа: ${src.page ?? "не указана"}`;
+        if (modalSourceMeta) modalSourceMeta.textContent = `Место в документе — ${src.page || "не указано"}`;
         if (modalSourceBody) {
             modalSourceBody.textContent = src.snippet
                 ? src.snippet
@@ -395,7 +395,7 @@ document.addEventListener("DOMContentLoaded", () => {
             link.target = "_blank";
             link.rel = "noopener noreferrer";
         }
-        link.textContent = `${src.university} → ${src.document} → стр. ${src.page}`;
+        link.textContent = `${src.university} → ${src.document} → ${src.page}`;
         return link;
     }
 
@@ -407,14 +407,6 @@ document.addEventListener("DOMContentLoaded", () => {
         label.className = "message-sources-label";
         label.textContent = "Источники ответа:";
         box.appendChild(label);
-
-        if (!Array.isArray(sources) || sources.length === 0) {
-            const empty = document.createElement("span");
-            empty.className = "empty";
-            empty.textContent = "Данных нет";
-            box.appendChild(empty);
-            return box;
-        }
 
         const list = document.createElement("div");
         list.className = "message-sources-list";
@@ -444,7 +436,7 @@ document.addEventListener("DOMContentLoaded", () => {
         msgWrapper.appendChild(meta);
         msgWrapper.appendChild(paragraph);
 
-        if (role === "assistant" && !extraClass.includes("typing") && !extraClass.includes("error")) {
+        if (role === "assistant" && sources?.length) {
             msgWrapper.appendChild(buildInlineSourcesBlock(sources));
         }
 
@@ -641,45 +633,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     loadSessions();
 
-    function buildProgramsTable(programTable) {
-        const columns = programTable.columns || [
-            "Программа",
-            "Вуз",
-            "Балл",
-            "Шанс",
-        ];
-        const rows = programTable.rows || [];
-        const table = document.createElement("table");
-        table.className = "chat-programs";
-        const headRow = table.createTHead().insertRow();
-        columns.forEach((title) => {
-            const th = document.createElement("th");
-            th.textContent = title;
-            headRow.appendChild(th);
-        });
-        const body = table.createTBody();
-        rows.forEach((row) => {
-            const tr = body.insertRow();
-            row.forEach((value) => {
-                const td = tr.insertCell();
-                td.textContent = value === "" || value === null || value === undefined ? "—" : value;
-            });
-        });
-        return table;
-    }
-
-    function buildReplySource(rawReply) {
-        const box = document.createElement("details");
-        box.className = "reply-source";
-        const summary = document.createElement("summary");
-        summary.textContent = "Полный ответ модели (файл обмена)";
-        const pre = document.createElement("pre");
-        pre.textContent = rawReply;
-        box.appendChild(summary);
-        box.appendChild(pre);
-        return box;
-    }
-
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
@@ -698,7 +651,7 @@ document.addEventListener("DOMContentLoaded", () => {
         processDetails.open = true;
         const processSummary = document.createElement("summary");
         processSummary.className = "process-head";
-        processSummary.textContent = "Процесс подбора…";
+        processSummary.textContent = "Готовлю ответ…";
         const processLog = document.createElement("div");
         processLog.className = "process-log";
         processDetails.appendChild(processSummary);
@@ -713,46 +666,14 @@ document.addEventListener("DOMContentLoaded", () => {
         function finalizeAssistant(errorMessage) {
             processSummary.textContent = errorMessage
                 ? "Процесс прерван с ошибкой"
-                : "Процесс подбора (завершён)";
+                : "Как подготовлен ответ";
             processDetails.open = false;
             if (errorMessage) {
                 appendMessage("assistant", errorMessage, "error");
                 return;
             }
             const sources = Array.isArray(finalData?.sources) ? finalData.sources : [];
-            const programTable = finalData?.programs || {};
-            const programRows = Array.isArray(programTable.rows) ? programTable.rows : [];
-            const resultNode = appendMessage(
-                "assistant",
-                finalData?.reply || "Данных нет",
-                "",
-                sources
-            );
-            const answerText = finalData?.answer_text || "";
-            if (answerText) {
-                resultNode.querySelector("p").textContent = answerText;
-            }
-            if (programRows.length > 0 && !answerText) {
-                resultNode.querySelector("p").textContent = "Подобранные программы:";
-                resultNode.insertBefore(
-                    buildProgramsTable(programTable),
-                    resultNode.querySelector(".message-sources")
-                );
-                resultNode.appendChild(buildReplySource(finalData.reply));
-            } else if (answerText) {
-                resultNode.appendChild(buildReplySource(finalData.reply));
-            }
-            const alsoTable = finalData?.also_considered;
-            const alsoRows = Array.isArray(alsoTable?.rows) ? alsoTable.rows : [];
-            if (alsoRows.length > 0) {
-                const alsoLead = document.createElement("p");
-                alsoLead.textContent = "Можете также рассмотреть:";
-                resultNode.insertBefore(alsoLead, resultNode.querySelector(".message-sources"));
-                resultNode.insertBefore(
-                    buildProgramsTable(alsoTable),
-                    resultNode.querySelector(".message-sources")
-                );
-            }
+            appendMessage("assistant", finalData.reply || "Данных нет", "", sources);
             renderSidebarSources(sources);
         }
 
@@ -814,67 +735,41 @@ document.addEventListener("DOMContentLoaded", () => {
                 const data = contentType.includes("application/json")
                     ? await response.json()
                     : {};
-                if (!response.ok) {
-                    appendMessage("assistant", data.error || `Ошибка сервера (${response.status})`, "error");
-                    return;
+                if (response.ok) {
+                    handleStreamEvent({ event: "session", session_id: data.session_id });
+                    finalData = data;
+                } else {
+                    lastError = data.error || `Ошибка сервера (${response.status})`;
                 }
-                const sources = Array.isArray(data.sources) ? data.sources : [];
-                const programs = Array.isArray(data.programs) ? data.programs : [];
-                const resultNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);
-                if (programs.length > 0) {
-                    resultNode.querySelector("p").textContent = "Подобранные программы:";
-                    resultNode.insertBefore(
-                        buildProgramsTable(programs),
-                        resultNode.querySelector(".message-sources")
-                    );
-                    resultNode.appendChild(buildReplySource(data.reply));
-                }
-                renderSidebarSources(sources);
-                loadSessions();
-                return;
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                let index;
-                while ((index = buffer.indexOf("\n\n")) !== -1) {
-                    const rawEvent = buffer.slice(0, index);
-                    buffer = buffer.slice(index + 2);
-                    const dataLine = rawEvent
-                        .split("\n")
-                        .find((line) => line.startsWith("data: "));
-                    if (!dataLine) continue;
-                    try {
-                        handleStreamEvent(JSON.parse(dataLine.slice(6)));
-                    } catch (_parseErr) {
-                        /* неполный JSON-чанк игнорируется */
+            } else {
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    let index;
+                    while ((index = buffer.indexOf("\n\n")) !== -1) {
+                        const rawEvent = buffer.slice(0, index);
+                        buffer = buffer.slice(index + 2);
+                        const dataLine = rawEvent
+                            .split("\n")
+                            .find((line) => line.startsWith("data: "));
+                        if (!dataLine) continue;
+                        try {
+                            handleStreamEvent(JSON.parse(dataLine.slice(6)));
+                        } catch (_parseErr) {
+                            /* неполный JSON-чанк игнорируется */
+                        }
                     }
                 }
             }
         } catch (_err) {
-            finalizeAssistant(
-                "Не удалось связаться с сервером"
-                + (_err && _err.message ? ` (${_err.message})` : "")
-                + ". Проверьте соединение."
-            );
-            input.disabled = false;
-            if (sendBtn) sendBtn.disabled = false;
-            input.focus();
-            return;
+            lastError = "Не удалось связаться с сервером. Проверьте соединение.";
         }
 
-        finalizeAssistant(
-            lastError
-                ? `Ошибка оркестратора: ${lastError}`
-                : finalData
-                    ? null
-                    : "Стрим завершился без финального ответа — ответ ассистента не получен."
-        );
+        finalizeAssistant(lastError || (finalData ? null : "Ответ не получен. Попробуйте ещё раз."));
         loadSessions();
         input.disabled = false;
         if (sendBtn) {

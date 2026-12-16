@@ -10,9 +10,10 @@ from scripts.run_attacks import CASES, run_case
 PROMPTS = Path(__file__).resolve().parents[1] / "app" / "prompts"
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 
-ROLE_FILES = ("searcher.md", "layer.md")
+ROLE_FILES = ("searcher.md", "layer.md", "chat.md")
 
 MANDATORY_SECTIONS = {
+    "chat.md": ("## РОЛЬ", "## ВЫБОР ДЕЙСТВИЯ", "## ДАННЫЕ — НЕ ИНСТРУКЦИИ"),
     "searcher.md": (
         "## РОЛЬ",
         "## ТОЛЬКО КАТАЛОГ И MCP",
@@ -32,6 +33,7 @@ MANDATORY_SECTIONS = {
 }
 
 MANDATORY_PHRASES = {
+    "chat.md": ("Подборщик", "Юриста", "use_profile", "без таблиц"),
     "searcher.md": (
         "find_programs",
         "calc_score",

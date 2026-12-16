@@ -1,4 +1,4 @@
-/* Стриминг процесса агентов и таблица программ в чате */
+/* Ход работы агентов в чате */
 .process-card {
     margin: 8px 0;
     border: 1px solid var(--border);
@@ -47,47 +47,6 @@ summary.process-head::-webkit-details-marker {
 .process-stream {
     white-space: pre-wrap;
     word-break: break-word;
-}
-
-.chat-programs {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 10px 0 4px;
-    font-size: 0.9rem;
-    background: var(--bg-surface);
-}
-
-.chat-programs th,
-.chat-programs td {
-    border: 1px solid var(--border);
-    padding: 6px 10px;
-    text-align: left;
-    vertical-align: top;
-}
-
-.chat-programs th {
-    background: var(--bg-subtle);
-    color: var(--text-main);
-    font-weight: 600;
-}
-
-.reply-source {
-    margin-top: 8px;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-}
-
-.reply-source summary {
-    cursor: pointer;
-}
-
-.reply-source pre {
-    white-space: pre-wrap;
-    margin: 6px 0 0;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-subtle);
 }
 
 :root {
@@ -1158,4 +1117,141 @@ font-size: 1.9rem;
 
 .message p {
     white-space: pre-wrap;
+}
+
+/* Первый расчёт программ */
+#programs-loading {
+    min-height: clamp(300px, 42vh, 480px);
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    padding: 32px 18px;
+    text-align: center;
+    background: radial-gradient(ellipse at 50% 30%, #d9a9781c, transparent 65%),
+                var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+}
+
+#programs-loading:has(~ #program-results) { display: none; }
+#programs-loading h2 { font-size: 1.32rem; letter-spacing: -0.02em; }
+#programs-loading p { color: var(--text-muted); font-size: .9rem; margin-top: 5px; }
+
+.loading-deck {
+    width: 96px;
+    height: 68px;
+    position: relative;
+    margin: 10px 0 30px;
+}
+
+.loading-deck > * {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    transform-origin: 50% 90%;
+    box-shadow: 0 7px 16px #1c222b1c;
+    background: var(--accent-warm);
+    color: var(--accent-warm-text);
+}
+
+.loading-deck span:first-child { transform: translateX(-19px) rotate(-17deg); }
+.loading-deck span + span {
+    transform: translateX(19px) rotate(17deg);
+    background: var(--cat-reliable);
+}
+
+.loading-deck svg { background: var(--accent-dark); color: var(--bg-surface); }
+
+.loading-track {
+    width: min(230px, 78%);
+    margin-top: 24px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--bg-subtle);
+}
+
+.loading-track::after {
+    content: "";
+    display: block;
+    height: 100%;
+    width: 40%;
+    border-radius: inherit;
+    background: var(--accent-warm-strong);
+}
+
+.program-card[hidden], .empty-filter-state[hidden] { display: none; }
+.program-meta-line .card-index { flex-shrink: 0; }
+.program-top > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.program-details .source-chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+
+@media (max-width: 740px) {
+    .program-top { flex-direction: column; gap: 12px; }
+    .program-badges { justify-content: flex-start; }
+    .program-card { padding: 18px; }
+    .filter-pills { border-radius: 20px; }
+    .programs-list { gap: 14px; }
+    .header-inner { gap: 10px; }
+    .main-nav { order: 3; width: 100%; justify-content: space-between; }
+    .nav-link { justify-content: center; flex: 1; padding: 7px 8px; }
+}
+
+@media (max-width: 480px) {
+    .container { padding-inline: 14px; }
+    .nav-link { font-size: .8rem; padding-inline: 5px; }
+    .brand { font-size: .87rem; gap: 6px; }
+    .theme-pill { padding: 7px 10px; }
+    .filter-pills { display: grid; width: 100%; grid-template-columns: repeat(2, 1fr); }
+    .filter-pill { padding: 8px 4px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    @keyframes reveal {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes seek {
+        from { transform: translateX(-105%); }
+        to { transform: translateX(255%); }
+    }
+    @keyframes lift-card {
+        50% { transform: translateY(-9px) rotate(-3deg); }
+    }
+    @keyframes pulse {
+        50% { opacity: .48; }
+    }
+    .loading-track::after { animation: seek 1.45s ease-in-out infinite; }
+    .loading-deck svg { animation: lift-card 2.2s ease-in-out infinite; }
+    .editorial-header, .visual-banner, .filter-bar, .bento-chat,
+    .bento-portfolio > .bento-card, #programs-loading {
+        animation: reveal .36s ease-out backwards;
+    }
+    .program-card {
+        animation: reveal .38s cubic-bezier(.22,.8,.25,1) calc(var(--order, 0) * 55ms) backwards;
+        transition: border-color .2s, box-shadow .2s;
+    }
+    .program-details[open] .program-details-body,
+    .messages .message:last-child, .process-card, .form-row:last-child,
+    .source-modal[open], .empty-filter-state:not([hidden]) {
+        animation: reveal .24s ease-out;
+    }
+    .process-card[open] .process-head { animation: pulse 1.6s ease-in-out infinite; }
+    .visual-card img { transition: transform .75s cubic-bezier(.2,.7,.25,1); }
+    .brand-mark, .nav-link .icon, .theme-dot { transition: transform .25s ease; }
+    .btn:active:not(:disabled), .filter-pill:active { transform: scale(.97); }
+    @media (hover: hover) {
+        .program-card:hover { border-color: var(--accent-warm); box-shadow: 0 8px 25px #1c222b0a; }
+        .brand:hover .brand-mark { transform: rotate(-12deg) scale(1.09); }
+        .visual-card:hover img { transform: scale(1.04); }
+        .nav-link:hover .icon { transform: translateY(-2px); }
+        .theme-pill:hover .theme-dot { transform: scale(1.35); }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+        scroll-behavior: auto !important;
+    }
 }

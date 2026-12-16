@@ -1,8 +1,15 @@
 """Эндпоинт программ: GET /programs — карточки из живого ответа (ТЗ 3-1)."""
 
+import json
 import re
+from hashlib import sha256
+from pathlib import Path
+from threading import Lock
 
-from flask import Blueprint, render_template
+from flask import Blueprint, Response, current_app, stream_template
+
+_CATALOG = Path(__file__).resolve().parents[2] / "data" / "catalog"
+_SELECTION_LOCK = Lock()
 
 programs_bp = Blueprint("programs", __name__)
 
@@ -73,6 +80,8 @@ def _option_to_card(option):
         seen_urls.add(url)
         sources.append(_build_source_item(university, url))
     cost = option.get("cost") or {}
+    tariffs = cost.get("tariffs") or []
+    amounts = {fee["rub"] for fee in tariffs}
 
     return {
         "university": university,
@@ -82,6 +91,9 @@ def _option_to_card(option):
         "cost": cost.get("rub"),
         "cost_year": cost.get("year"),
         "cost_basis": cost.get("basis"),
+        "cost_source": cost.get("source"),
+        "tariffs": tariffs,
+        "price_range": (min(amounts), max(amounts)) if len(amounts) > 1 else None,
         "competition": option.get("competition"),
         "conditions": conditions,
         "sources": sources,
@@ -99,43 +111,87 @@ def _sort_cards(cards):
     )
 
 
-@programs_bp.route("/programs")
-def programs():
-    """Страница программ — карточки из живого ответа оркестратора (ТЗ 3-1)."""
+def _selection(profile):
     from app.orchestrator import admission_routes
-    from app.services import portfolio as portfolio_service
 
-    profile = portfolio_service.read_portfolio() or {}
     result = admission_routes("full_match", profile)
-
-    # профиль с фильтрами дал пусто — показываем все программы с понятной пометкой
     filtered_note = ""
-    if profile and not result.get("options"):
+    if profile and not result.get("options") and not _failed(result):
         result = admission_routes("full_match", {})
         filtered_note = (
-            "По фильтрам из профиля (город и направление) совпадений не нашлось, "
-            "поэтому показаны все программы. Измените город и направление в профиле "
-            "и сохраните его, чтобы подбор стал точнее."
+            "По фильтрам профиля совпадений не нашлось. Показаны варианты без фильтров."
         )
 
-    # один вариант на программу и конкурс — без дублирующих карточек
     seen = set()
-    options = []
+    cards = []
     for option in result["options"]:
         key = (
             option.get("university"),
             option.get("program"),
             option.get("competition"),
         )
-        if key in seen:
-            continue
-        seen.add(key)
-        options.append(option)
-    cards = _sort_cards([_option_to_card(option) for option in options])
+        if key not in seen:
+            seen.add(key)
+            cards.append(_option_to_card(option))
+    return {
+        "programs": _sort_cards(cards),
+        "filtered_note": filtered_note,
+        "failed": _failed(result),
+    }
 
-    return render_template(
-        "programs.html",
-        programs=cards,
-        is_demo=False,
-        filtered_note=filtered_note,
+
+def _failed(result):
+    return any(
+        "сбой" in note.casefold() or "__error__" in note
+        for note in result.get("notice", ())
     )
+
+
+def _selection_key(profile):
+    encoded = json.dumps(profile, sort_keys=True, ensure_ascii=False).encode()
+    versions = tuple(
+        (path.name, path.stat().st_mtime_ns) for path in sorted(_CATALOG.glob("*.json"))
+    )
+    return sha256(encoded).digest(), versions
+
+
+def _cached_selection(key):
+    cached = current_app.extensions.get("program_selection")
+    if cached and cached[0] == key:
+        return cached[1]
+    return None
+
+
+def _load_selection(key, profile):
+    # Две вкладки с одним портфелем ждут один расчёт.
+    with _SELECTION_LOCK:
+        cached = _cached_selection(key)
+        if cached is not None:
+            return cached
+        try:
+            result = _selection(profile)
+        except Exception as error:
+            current_app.logger.warning("Сбой подбора: %s", type(error).__name__)
+            return {"programs": [], "filtered_note": "", "failed": True}
+        if not result["failed"]:
+            current_app.extensions["program_selection"] = (key, result)
+        return result
+
+
+@programs_bp.route("/programs")
+def programs():
+    """Сначала отдаём шапку и экран загрузки, затем карточки."""
+    from app.services import portfolio
+
+    profile = portfolio.read_portfolio() or {}
+    key = _selection_key(profile)
+    response = Response(
+        stream_template(
+            "programs.html",
+            cached=_cached_selection(key),
+            load_selection=lambda: _load_selection(key, profile),
+        ),
+        mimetype="text/html",
+    )
+    response.cache_control.no_store = True
+    return response

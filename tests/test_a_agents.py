@@ -1133,3 +1133,213 @@ def test_a14_live_cycle_control_portfolio(monkeypatch, tmp_path):
     if result["stop_reason"] == "max_rounds":
         assert "round: 2" in programs, "список не пересобран по замечаниям"
         assert orchestrator.CITATION_RE.search(remarks), "в замечаниях нет цитаты"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ('{"action":"answer","reply":"Здравствуйте!"}', "Здравствуйте!"),
+        ('{"action":"unknown","use_profile":true}', "Уточните"),
+        ("не JSON", "Уточните"),
+    ],
+)
+def test_chat_no_implicit_search(monkeypatch, answer, expected):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Без запроса подбор и чтение портфеля запрещены")
+
+    monkeypatch.setattr(orchestrator, "_ask", lambda *args: (answer, 1))
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", unexpected)
+    monkeypatch.setattr(orchestrator, "_find_programs", unexpected)
+    monkeypatch.setattr(orchestrator, "_corpus_search", unexpected)
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", unexpected)
+    final = list(orchestrator.chat_events("Привет!", []))[-1]
+    assert expected in final["reply"]
+    assert final["sources"] == []
+
+
+def test_chat_lawyer_checks_question_before_reply(monkeypatch):
+    calls = []
+
+    def ask(role, data):
+        calls.append(role)
+        if role == "chat.md":
+            assert "    А в МЭИ?" in data and "ГТО" in data
+            return '{"action":"rules","query":"ГТО в МЭИ"}', 1
+        assert data.startswith("КОНСУЛЬТАЦИЯ") and "фрагмент" in data
+        return "Условие [2]", 1
+
+    def lookup(query, achievement):
+        assert query == "ГТО в МЭИ"
+        return ["Вуз → Правила → стр. 1", "МЭИ → Правила → стр. 2"], "фрагмент"
+
+    def stream(role, data, stats):
+        calls.append(role)
+        assert "Условие [2]" in data
+        yield "Ответ [2]."
+
+    monkeypatch.setattr(orchestrator, "_ask", ask)
+    monkeypatch.setattr(orchestrator, "_consultation_sources", lookup)
+    monkeypatch.setattr(orchestrator.yandex, "ask_role_stream", stream)
+    monkeypatch.setattr(
+        "app.services.portfolio.read_portfolio", lambda: pytest.fail("лишний профиль")
+    )
+    history = [{"role": "user", "text": "ГТО в СПбГУ?"}]
+    result = list(orchestrator.chat_events("А в МЭИ?", history))[-1]
+    assert calls == ["chat.md", "layer.md", "chat.md"]
+    assert result["sources"] == ["МЭИ → Правила → стр. 2"]
+    assert result["reply"] == "Ответ [1]."
+
+
+def test_chat_programs_keep_agent_cycle_and_saved_profile(monkeypatch):
+    profile = {"city": "Томск", "budget": True, "ege_scores": {"Физика": 85}}
+
+    def cycle(message, portfolio):
+        assert portfolio["city"] == "Москва"
+        assert portfolio["ege_scores"] == {"Физика": 85}
+        assert portfolio["max_tuition"] == 300000 and not portfolio["budget"]
+        for agent in ("Подборщик", "Юрист"):
+            yield {"event": "status", "agent": agent, "text": "проверка"}
+        yield {
+            "event": "final",
+            "reply": "kind: programs\nround: 1\n\n## СПИСОК\nВариант",
+            "sources": [],
+        }
+
+    plan = {
+        "action": "programs",
+        "city": "Москва",
+        "max_tuition": 300000,
+        "use_profile": True,
+    }
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda context: plan)
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: profile)
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", cycle)
+    events = list(orchestrator.chat_events("Подбери по профилю", []))
+    assert events[-1]["reply"] == "Вариант"
+    assert events[-2]["agent"] == "Юрист"
+    assert profile["city"] == "Томск" and profile["budget"] is True
+
+
+def test_chat_tuition_only_current_within_limit(monkeypatch):
+    def search(**kwargs):
+        assert kwargs["budget"] is False
+        return {
+            "total": 4,
+            "programs": [
+                {"latest_tuition": {"amount_rub_per_year": price, "basis": basis}}
+                for price, basis in [
+                    (300000, "current"),
+                    (300001, "current"),
+                    (150000, "historical"),
+                    (None, "current"),
+                ]
+            ],
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", search)
+    _, programs, _ = orchestrator._tool_data_block('{"max_tuition":300000}')
+    assert len(programs) == 1
+    assert programs[0]["latest_tuition"]["amount_rub_per_year"] == 300000
+
+
+def test_chat_achievement_retrieves_rule_and_limit(monkeypatch):
+    from app.search import load_search
+
+    search = load_search(use_embeddings=False)
+    monkeypatch.setattr(orchestrator, "_corpus", search)
+    sources, text = orchestrator._consultation_sources("Знак ГТО в СПбГУ", "gto")
+    assert all(item.startswith("СПбГУ →") for item in sources)
+    assert "7.26.4" in text and "7.25.1.1" in text and "10 баллов" in text
+    sources, text = orchestrator._consultation_sources("ГТО в МЭИ", "gto")
+    assert all(item.startswith("НИУ МЭИ →") for item in sources)
+    assert "4 балла" in text
+
+
+def test_chat_sources_require_legal_review():
+    sources = ["МЭИ → Правила → стр. 93"]
+    for answer, opinion in (("Факт [9]", "[9]"), ("Факт [1]", "[2]")):
+        text, used = orchestrator._chat_citations(answer, sources, opinion)
+        assert not used and "Факт" not in text
+
+
+def test_chat_tuition_includes_later_pages(monkeypatch):
+    def fetch(pages):
+        assert len(pages) == 1
+        tool, args = pages[0]
+        assert tool == "find_programs"
+        assert args["offset"] == 100 and args["city"] == "Томск"
+        assert args["funding"] == "paid"
+        return [{"programs": [match]}]
+
+    match = {"latest_tuition": {"amount_rub_per_year": 250000, "basis": "current"}}
+    monkeypatch.setattr(orchestrator, "_mcp_calls", fetch)
+    first = {"programs": [{}] * 100, "total": 101}
+    result = orchestrator._tuition_options(first, {"city": "Томск"}, 300000, [])
+    assert result == [match]
+
+
+def test_card_tariffs_for_moscow_it_groups():
+    from app.mcp_server import read_catalog, read_fees
+
+    fees = read_fees()
+    for short, amount, count in (("НИУ ВШЭ", 750000, 1), ("НИУ МЭИ", 420000, 3)):
+        university = next(row["university"] for row in fees if row["short"] == short)
+        group = next(
+            row
+            for row in read_catalog()
+            if row["university"] == university
+            and row["direction"] == "Информатика и вычислительная техника"
+        )
+        cost = orchestrator._card_cost(group, fees, 2026)
+        assert cost["rub"] == amount and cost["year"] == 2026
+        assert cost["basis"] == "current" and len(cost["tariffs"]) == count
+        assert all(t["url"].startswith("https://") for t in cost["tariffs"])
+
+
+def test_card_tariffs_exclude_wrong_groups_and_keep_archive():
+    group = dict(
+        university="Вуз",
+        direction="Физика",
+        granularity="direction_group",
+        latest_tuition=dict(year=2015, basis="historical", amount_rub_per_year=120000),
+    )
+    fee = dict(
+        university="Вуз",
+        program_code="03.03.02",
+        program="Оптика",
+        direction="Физика",
+        study_form="Очная",
+        year=2026,
+        amount_rub_per_year=310000,
+        source=dict(url="https://example.org/fees.pdf", page=3),
+    )
+    others = [
+        dict(fee, **change)
+        for change in (
+            {"university": "Вуз 2"},
+            {"direction": "Прикладная физика"},
+            {"study_form": "Заочная"},
+            {"year": 2027},
+            {"city": "Другой город"},
+        )
+    ]
+    assert orchestrator._card_cost(group, others, 2026) == dict(
+        year=2015, basis="historical", rub=120000
+    )
+    assert orchestrator._card_cost(group, [fee], 2014) is None
+    cost = orchestrator._card_cost(
+        group,
+        [fee, dict(fee, program="Ядерная физика", amount_rub_per_year=330000)],
+        2026,
+    )
+    assert cost["rub"] is None
+    assert [t["rub"] for t in cost["tariffs"]] == [310000, 330000]
+    assert cost["tariffs"][0]["url"].endswith("#page=3")
+    named = dict(
+        group,
+        program="Астрофизика",
+        program_code=fee["program_code"],
+        granularity="program",
+        latest_tuition=None,
+    )
+    assert orchestrator._card_cost(named, [fee], 2026) is None

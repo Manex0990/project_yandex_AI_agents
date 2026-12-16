@@ -11,20 +11,13 @@ from app import create_app
 
 
 @pytest.fixture(autouse=True)
-def no_live_cycle(monkeypatch, tmp_path):
-    """Юнит-тесты веба не гоняют живой цикл и не пишут в боевую память (D-19)."""
+def no_live_chat(monkeypatch, tmp_path):
     from app.services import chats as chat_store
 
-    def fake_run_cycle(request_text, portfolio=None):
-        return {
-            "rounds_used": 1,
-            "stop_reason": "no_claims",
-            "total_tokens": 42,
-            "reply": "kind: programs\nround: 1\n\n## СПИСОК\n1. «Тест», Вуз — 227\n",
-            "sources": [],
-        }
+    def fake_chat(message, history):
+        yield {"event": "final", "reply": "Здравствуйте!", "sources": []}
 
-    monkeypatch.setattr("app.orchestrator.run_cycle", fake_run_cycle)
+    monkeypatch.setattr("app.orchestrator.chat_events", fake_chat)
     monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
 
 
