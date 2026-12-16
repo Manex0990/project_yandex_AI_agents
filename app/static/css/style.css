@@ -1214,6 +1214,28 @@ font-size: 1.9rem;
     font-weight: 600;
 }
 
+.conditions-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.83rem;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.conditions-toggle input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent-warm-strong);
+    cursor: pointer;
+}
+.conditions-toggle:hover, .conditions-toggle:has(:checked) {
+    color: var(--text-main);
+}
+#program-results:not(:has(#show-conditions:checked)) :is(.warning-badge, .warning-details-box) {
+    display: none;
+}
+
 .filter-counter {
     font-size: 0.82rem;
     color: var(--text-muted);

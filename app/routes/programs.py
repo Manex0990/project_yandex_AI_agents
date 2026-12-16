@@ -65,6 +65,8 @@ def _option_to_card(option):
     text = text.strip().rstrip(";").strip()
     confirmation = option.get("confirmation")
 
+    id_coeff_unverified = "коэффициент не подтверждён" in text
+    text = text.removeprefix("коэффициент не подтверждён").lstrip("; ")
     conditions = []
     if text:
         conditions.append(text)
@@ -100,7 +102,7 @@ def _option_to_card(option):
         "sources": sources,
         "url": sources[0]["url"] if sources else None,
         "conditions_unverified": confirmation in ("conditional", "unknown"),
-        "id_coeff_unverified": "коэффициент не подтверждён" in text,
+        "id_coeff_unverified": id_coeff_unverified,
         "warnings": [],
     }
 

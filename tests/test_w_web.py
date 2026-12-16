@@ -181,6 +181,10 @@ def test_programs_vuz_outside_corpus_shows_coefficient_badge(client, monkeypatch
     )
     _use_admission_routes(monkeypatch, [option])
     html = client.get("/programs").get_data(as_text=True)
+    toggle = html.split('<input id="show-conditions"', 1)[1].split(">", 1)[0]
+    assert 'type="checkbox"' in toggle and "checked" not in toggle
+    assert "Предупреждения" in html
+    assert "коэффициент не подтверждён; расчёт" not in html
     assert "Коэффициент ИД не подтверждён" in html
     assert "Условия не проверены" in html
 
