@@ -23,7 +23,7 @@ _RANKING_CATEGORIES = {
     "амбициозные": "ambitious",
     "амбициозная": "ambitious",
 }
-_CATEGORY_ORDER = {"reliable": 0, "medium": 1, "ambitious": 2}
+_CATEGORY_ORDER = {"bvi_possible": 0, "reliable": 1, "medium": 2, "ambitious": 3}
 
 
 def _build_source_item(university, url, year=None, basis_label=None):
@@ -65,6 +65,8 @@ def _option_to_card(option):
     text = text.strip().rstrip(";").strip()
     confirmation = option.get("confirmation")
 
+    id_coeff_unverified = "коэффициент не подтверждён" in text
+    text = text.removeprefix("коэффициент не подтверждён").lstrip("; ")
     conditions = []
     if text:
         conditions.append(text)
@@ -86,6 +88,7 @@ def _option_to_card(option):
     return {
         "university": university,
         "name": option.get("program"),
+        "city": option.get("city"),
         "category": _RANKING_CATEGORIES.get(ranking),
         "chance": ranking,
         "cost": cost.get("rub"),
@@ -99,16 +102,64 @@ def _option_to_card(option):
         "sources": sources,
         "url": sources[0]["url"] if sources else None,
         "conditions_unverified": confirmation in ("conditional", "unknown"),
-        "id_coeff_unverified": "коэффициент не подтверждён" in text,
+        "id_coeff_unverified": id_coeff_unverified,
         "warnings": [],
     }
 
 
 def _sort_cards(cards):
-    """Порядок от надёжных к амбициозным; без категории — в конце."""
-    return sorted(
-        cards, key=lambda card: _CATEGORY_ORDER.get(card.get("category") or "", 99)
+    """Порядок категорий совпадает с фильтрами на странице."""
+    return sorted(cards, key=lambda card: _CATEGORY_ORDER.get(card.get("category"), 99))
+
+
+def _bvi_notes(profile):
+    """Проверяем название и вид диплома. Прочие условия требуют сверки."""
+    from app.mcp_server import (
+        condition_diploma,
+        normalize,
+        olympiad_key,
+        read_olympiads,
     )
+
+    results = {
+        "победитель": "winner",
+        "призер": "prize",
+        "winner": "winner",
+        "prize": "prize",
+    }
+    diplomas = set()
+    for item in profile.get("olympiads") or []:
+        if not isinstance(item, dict):
+            continue
+        result = results.get(normalize(item.get("result") or ""))
+        name = olympiad_key(item.get("name") or "").replace("„", '"').replace("“", '"')
+        name = re.sub(r"^олимпиада(?: школьников)?\s+", "", name).strip('" ')
+        if result and name:
+            diplomas.add((name, result))
+    if not diplomas:
+        return {}
+    year = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
+    campaign = int(year[0]) if year else 2026
+    notes = {}
+    for row in read_olympiads():
+        if row["campaign"] != campaign or row["right"] != "БВИ":
+            continue
+        condition = olympiad_key(row["condition"])
+        allowed = condition_diploma(condition)
+        if not any(
+            allowed[result] and f'"{name}"' in condition for name, result in diplomas
+        ):
+            continue
+        key = (row["university"], row["program"])
+        links = [
+            f"{src['url']}#page={src['page']}"
+            for src in row["sources"]
+            if src.get("page") and (src.get("url") or "").startswith("https://")
+        ]
+        notes.setdefault(key, []).append(
+            {"text": row["condition"], "links": list(dict.fromkeys(links))}
+        )
+    return notes
 
 
 def _selection(profile):
@@ -122,6 +173,7 @@ def _selection(profile):
             "По фильтрам профиля совпадений не нашлось. Показаны варианты без фильтров."
         )
 
+    bvi = _bvi_notes(profile) if not filtered_note else {}
     seen = set()
     cards = []
     for option in result["options"]:
@@ -132,7 +184,12 @@ def _selection(profile):
         )
         if key not in seen:
             seen.add(key)
-            cards.append(_option_to_card(option))
+            card = _option_to_card(option)
+            if card["competition"] == "общий":
+                card["bvi_notes"] = bvi.get((card["university"], card["name"]), [])
+                if card["bvi_notes"]:
+                    card["category"] = "bvi_possible"
+            cards.append(card)
     return {
         "programs": _sort_cards(cards),
         "filtered_note": filtered_note,

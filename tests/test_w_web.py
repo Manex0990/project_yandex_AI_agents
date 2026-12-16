@@ -181,6 +181,10 @@ def test_programs_vuz_outside_corpus_shows_coefficient_badge(client, monkeypatch
     )
     _use_admission_routes(monkeypatch, [option])
     html = client.get("/programs").get_data(as_text=True)
+    toggle = html.split('<input id="show-conditions"', 1)[1].split(">", 1)[0]
+    assert 'type="checkbox"' in toggle and "checked" not in toggle
+    assert "Предупреждения" in html
+    assert "коэффициент не подтверждён; расчёт" not in html
     assert "Коэффициент ИД не подтверждён" in html
     assert "Условия не проверены" in html
 
@@ -361,6 +365,28 @@ def test_portfolio_page_has_confirmation_buttons(client):
     assert 'data-endpoint="/portfolio"' in html
     assert 'data-endpoint="/portfolio/delete"' in html
     assert 'id="portfolio-data"' in html
+
+
+def test_portfolio_switches_from_first_edit_to_overview(client, isolated_memory):
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="portfolio-editor" data-mode="edit"' in html
+    assert 'id="edit-portfolio-btn"' not in html
+    profile = _valid_portfolio()
+    profile["direction"] = "Прикладная информатика"
+    profile["cities"] = ["Москва", "Казань"]
+    profile["city"] = "Москва"
+    profile["olympiads"] = [{"name": "Олимпиада по физике", "result": "Призёр"}]
+    response = client.post("/portfolio", json={"portfolio": profile, "confirmed": True})
+    assert response.status_code == 200
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="portfolio-editor" data-mode="view"' in html
+    assert 'id="edit-portfolio-btn"' in html and 'id="cancel-portfolio-btn"' in html
+    assert html.count('class="portfolio-title"') == 4
+    assert "<dd>Прикладная информатика</dd>" in html
+    assert "<dd>Москва, Казань</dd>" in html
+    assert html.count('class="city-choice"') == 2
+    assert "<span>Олимпиада по физике</span>" in html
+    assert "Заполните профиль" not in html
 
 
 def test_chat_page_has_clear_dialog_button(client):
@@ -798,3 +824,61 @@ def test_chat_table_survives_reload_and_keeps_first_row(client, monkeypatch):
     assert "<td>Физика</td>" in html and "<td>300 000 ₽</td>" in html
     assert "Ориентир по статистике." in html and 'data-page="с. 2"' in html
     assert "kind: programs" not in html and "**Программа**" not in html
+
+
+def test_bvi_note_does_not_change_general_chance(monkeypatch):
+    from app import orchestrator
+    from app.routes import programs
+
+    option = {
+        "university": 'Национальный исследовательский университет "МЭИ"',
+        "program": "Информатика и вычислительная техника",
+        "competition": "общий",
+        "ranking": {"category": "амбициозные"},
+    }
+    monkeypatch.setattr(
+        orchestrator, "admission_routes", lambda *_: {"options": [option]}
+    )
+    profile = {"olympiads": [{"name": "Шаг в Будущее", "result": "Призер"}]}
+    card = programs._selection(profile)["programs"][0]
+    assert card["category"] == "bvi_possible"
+    assert card["chance"] == "амбициозные"
+    assert "75 баллов" in card["bvi_notes"][0]["text"]
+    assert any(url.endswith("#page=87") for url in card["bvi_notes"][0]["links"])
+    for name in ("Олимпиада школьников «Шаг в будущее»", '"Шаг в будущее"'):
+        diploma = {"name": name, "result": "Призёр"}
+        assert programs._bvi_notes({"olympiads": [diploma]}) == programs._bvi_notes(
+            profile
+        )
+    for name, result in [("Шаг", "Призёр"), ("Шаг в будущее", "Участник")]:
+        other = {"olympiads": [{"name": name, "result": result}]}
+        assert programs._selection(other)["programs"][0]["category"] == "ambitious"
+    assert not programs._bvi_notes({**profile, "campaign": 2025})
+    assert not programs._selection({})["programs"][0]["bvi_notes"]
+
+
+def test_possible_bvi_priority_and_badge():
+    from flask import render_template
+
+    from app import create_app
+    from app.routes.programs import _sort_cards
+
+    ambitious = {"category": "ambitious"}
+    bvi = {
+        "category": "bvi_possible",
+        "chance": "амбициозные",
+        "bvi_notes": [{"text": "Условия", "links": []}],
+    }
+    medium = {"category": "medium"}
+    reliable = {"category": "reliable"}
+    unknown = {"category": None}
+    cards = _sort_cards([unknown, ambitious, bvi, medium, reliable])
+    assert cards == [bvi, reliable, medium, ambitious, unknown]
+    with create_app().app_context():
+        html = render_template("program_card.html", program=bvi, index=3)
+        ordinary = render_template("program_card.html", program=ambitious, index=4)
+    assert "Возможно БВИ" in html and "Амбициозная" not in html
+    assert html.index("<details") < html.index("амбициозные")
+    assert 'data-category="bvi_possible"' in html
+    assert 'data-category="ambitious"' in ordinary
+    assert "badge-bvi" not in ordinary

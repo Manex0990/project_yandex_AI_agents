@@ -249,7 +249,8 @@ def test_a16_full_match_ranks_chances(monkeypatch):
         option for option in result["options"] if option["competition"] == "общий"
     )
     assert general["ranking"]["category"] == "надёжные"
-    assert result["calls"].count("rank_chances") == 1
+    assert result["calls"].count("rank_chances") == 2
+    assert any(o["competition"] == "платное" for o in result["options"])
     assert not any(
         "rank_chances ещё не реализован" in notice for notice in result["notice"]
     )
@@ -393,7 +394,7 @@ def test_a17_achievements_with_quota(monkeypatch, tmp_path):
         return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
 
     def fake_calc_batch(jobs):
-        seen_achievements.extend(list(job.get("achievements") or ()) for job in jobs)
+        seen_achievements.extend((job["funding"], job["achievements"]) for job in jobs)
         return [
             {
                 "status": "ok",
@@ -418,7 +419,10 @@ def test_a17_achievements_with_quota(monkeypatch, tmp_path):
     )
     assert general["score"]["total"] == 247
     assert quota["confirmation"] == "conditional"
-    assert seen_achievements == [["gto", "honors_document"]]
+    assert seen_achievements == [
+        ("budget", ["gto", "honors_document"]),
+        ("paid", ["gto", "honors_document"]),
+    ]
 
 
 def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
@@ -1359,3 +1363,173 @@ def test_card_tariffs_exclude_wrong_groups_and_keep_archive():
         latest_tuition=None,
     )
     assert orchestrator._card_cost(named, [fee], 2026) is None
+
+
+def test_multi_city_search_for_chat_and_cards(monkeypatch):
+    calls = []
+
+    def search(**kwargs):
+        city = kwargs["city"]
+        calls.append(city)
+        return {
+            "programs": [
+                {
+                    "city": city,
+                    "direction": "Физика",
+                    "university": city,
+                    "source": "doc",
+                }
+            ],
+            "total": 1,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", search)
+    monkeypatch.setattr(
+        orchestrator, "_calc_score_batch", lambda jobs: [{} for _ in jobs]
+    )
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", lambda *args: ({}, 0))
+    profile = {"cities": ["Москва", " Казань ", "москва", ""], "city": "Томск"}
+    _, programs, _ = orchestrator._tool_data_block(json.dumps(profile))
+    assert [row["city"] for row in programs] == ["Москва", "Казань"]
+    cards = orchestrator.admission_routes("full_match", profile)["options"]
+    assert [row["city"] for row in cards] == ["Москва", "Казань"]
+    assert calls == ["Москва", "Казань"] * 2
+    assert orchestrator._chat_filters(profile, {"city": "Омск"})["cities"] == ["Омск"]
+    assert profile["city"] == "Томск"
+    assert orchestrator._chat_filters({}, {"cities": ["Уфа", "Пермь"]})["city"] == "Уфа"
+
+
+@pytest.mark.parametrize("action", ["answer", "programs"])
+@pytest.mark.parametrize(
+    "history", [[], [{"role": "assistant", "text": "Расскажите о себе."}]]
+)
+def test_personal_selection_reads_profile_before_asking(monkeypatch, action, history):
+    saved = {"cities": ["Москва", "Казань"], "ege_scores": {"Физика": 85}}
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: {"action": action})
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: saved)
+
+    def cycle(message, portfolio):
+        assert portfolio == saved
+        yield {"event": "final", "reply": "## СПИСОК\nВузы"}
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", cycle)
+    assert (
+        list(orchestrator.chat_events("Подбери мне вуз", history))[-1]["reply"]
+        == "Вузы"
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "flag"),
+    [
+        ("Подбери мне вуз без моего профиля", True),
+        ("Не используй портфель, найди программы", True),
+        ("Найди университет для друга", False),
+    ],
+)
+def test_selection_without_profile(monkeypatch, message, flag):
+    plan = {"action": "programs", "city": "Казань", "use_profile": flag}
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: plan)
+    monkeypatch.setattr(
+        "app.services.portfolio.read_portfolio", lambda: pytest.fail("лишнее чтение")
+    )
+
+    def cycle(message, portfolio):
+        assert portfolio == {"city": "Казань", "cities": ["Казань"]}
+        yield {"event": "final", "reply": "## СПИСОК\nКазань"}
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", cycle)
+    assert list(orchestrator.chat_events(message, []))[-1]["reply"] == "Казань"
+
+
+def test_personal_selection_empty_profile(monkeypatch):
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: {"action": "programs"})
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: None)
+    monkeypatch.setattr(
+        orchestrator, "run_cycle_stream", lambda *a, **k: pytest.fail("лишний подбор")
+    )
+    assert "ЕГЭ" in list(orchestrator.chat_events("Подбери мне вуз", []))[-1]["reply"]
+
+
+def test_mpei_best_subjects_for_score_and_rank(monkeypatch):
+    from app import mcp_server as mcp
+
+    program = next(
+        p
+        for p in mcp.read_catalog()
+        if "МЭИ" in p["university"]
+        and p["direction"] == "Информатика и вычислительная техника"
+    )
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kw: {"programs": [program]}
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_mcp_calls",
+        lambda items: [getattr(mcp, tool)(**args) for tool, args in items],
+    )
+    base = {"Математика (профиль)": 76, "Русский язык": 80, "Информатика": 90}
+    for scores in [base, {**base, "Физика": 70}]:
+        profile = {"ege_scores": scores, "budget": True}
+        card = orchestrator.admission_routes("full_match", profile)["options"][0]
+        assert card["score"]["subjects"] == base
+        assert card["score"]["total"] == 246
+        assert card["ranking"]["category"] == "надёжные"
+        assert card["ranking"]["delta"] == 0.5
+    better = orchestrator._program_scores(
+        program, {**base, "Физика": 95}, 2026, "budget"
+    )
+    assert sum(better.values()) == 251 and "Информатика" not in better
+    assert not orchestrator._program_scores(program, {"Физика": 95}, 2026, "budget")
+
+
+def test_no_exams_skip_calculation(monkeypatch):
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kw: FAKE_ADMISSION_PROGRAMS
+    )
+    monkeypatch.setattr(
+        orchestrator, "_mcp_calls", lambda *_: pytest.fail("нет баллов")
+    )
+    result = orchestrator.admission_routes("full_match", {})
+    assert result["options"][0]["score"]["total"] is None
+    assert "calc_score" not in result["calls"]
+    assert "rank_chances" not in result["calls"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "modes"),
+    [
+        ({"budget": True}, ["budget"]),
+        ({"budget": False}, ["budget", "paid"]),
+        ({"budget": True, "funding_preferences": ["paid"]}, ["paid"]),
+    ],
+)
+def test_funding_separates_search_score_and_ranking(monkeypatch, profile, modes):
+    calls = []
+
+    def search(**kwargs):
+        calls.append(("find", kwargs["budget"]))
+        return FAKE_ADMISSION_PROGRAMS
+
+    def calculate(jobs):
+        calls.extend(("score", j["funding"]) for j in jobs)
+        return [{"status": "ok", "total_score": 86} for j in jobs]
+
+    def rank(programs, scores, campaign, funding):
+        calls.append(("rank", funding))
+        return {}, 1
+
+    monkeypatch.setattr(orchestrator, "_find_programs", search)
+    monkeypatch.setattr(orchestrator, "_calc_score_batch", calculate)
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", rank)
+    profile["ege_scores"] = {"Физика": 86}
+    options = orchestrator.admission_routes("full_match", profile)["options"]
+    assert [o["competition"] for o in options] == [
+        "общий" if mode == "budget" else "платное" for mode in modes
+    ]
+    assert [v for k, v in calls if k == "find"] == [m == "budget" for m in modes]
+    assert [v for k, v in calls if k == "score"] == modes
+    assert [v for k, v in calls if k == "rank"] == modes
+    calls.clear()
+    orchestrator._tool_data_block(json.dumps(profile))
+    assert [v for k, v in calls if k == "rank"] == modes

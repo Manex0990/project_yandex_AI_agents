@@ -2,198 +2,194 @@
 {% block title %}Портфель абитуриента — Навигатор абитуриента{% endblock %}
 
 {% block content %}
-<section class="editorial-header">
-    <div>
-        <span class="eyebrow">Профиль абитуриента</span>
-        <h1>Ваш <span class="title-accent">портфель</span></h1>
-    </div>
-    <div class="editorial-actions">
-        <p class="lead-text">Ваши баллы ЕГЭ, предпочтения по городу и достижения для расчёта шансов поступления.</p>
+{% macro heading(title, path) %}
+    <h2 class="portfolio-title">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+        {{ title }}
+    </h2>
+{% endmacro %}
+
+<div id="portfolio-editor" data-mode="{{ 'view' if has_portfolio else 'edit' }}">
+    <header class="portfolio-heading">
+        <img src="{{ url_for('static', filename='imgs/portfolio-banner.jpg') }}" alt="">
+        <div>
+            <span class="eyebrow">Приёмная кампания {{ portfolio.campaign or 2026 }}</span>
+            <h1>Ваш портфель</h1>
+        </div>
         <div class="editorial-buttons">
-            <button type="button" id="save-portfolio-btn" class="btn btn-pill-accent"
+            {% if has_portfolio %}
+            <button type="button" id="edit-portfolio-btn" class="btn btn-pill-accent view-only"
+                    aria-controls="portfolio-fields">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 20h9M16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5zM14 6l4 4"/>
+                </svg>
+                Редактировать
+            </button>
+            {% endif %}
+            <button type="button" id="save-portfolio-btn" class="btn btn-pill-accent edit-only"
                     data-endpoint="/portfolio">Сохранить портфель</button>
-            <button type="button" id="delete-portfolio-btn" class="btn btn-pill-outline"
-                    data-endpoint="/portfolio/delete">Удалить портфель</button>
-        </div>
-        <p id="portfolio-status" class="form-hint" role="status" hidden></p>
-    </div>
-</section>
-
-<div class="visual-card visual-banner programs-hero">
-    <img src="{{ url_for('static', filename='imgs/portfolio-banner.jpg') }}" alt="Портфель абитуриента">
-    <div class="visual-overlay">
-        <span class="visual-badge">Профиль</span>
-        <p>Персональная траектория поступления на 2026/27 учебный год</p>
-    </div>
-</div>
-
-<div class="bento-portfolio">
-    <section class="bento-card">
-        <div class="card-top-row">
-            <span class="card-index">
-                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M9 11l3 3L22 4"/>
-                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-                </svg>
-                <span>Экзамены</span>
-            </span>
-        </div>
-        <h2>Баллы ЕГЭ</h2>
-        {% if portfolio.ege_scores %}
-            <ul class="score-list">
-                {% for subject, score in portfolio.ege_scores.items() %}
-                <li>
-                    <span>{{ subject }}</span>
-                    <strong>{{ score }}</strong>
-                </li>
-                {% endfor %}
-            </ul>
-        {% else %}
-            <p class="empty">Данных нет</p>
-        {% endif %}
-    </section>
-
-    <section class="bento-card">
-        <div class="card-top-row">
-            <span class="card-index">
-                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3"/>
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                </svg>
-                <span>Условия</span>
-            </span>
-        </div>
-        <h2>Параметры поиска</h2>
-        <div class="param-row">
-            <span class="param-label">Город обучения</span>
-            {% if portfolio.city %}
-                <strong>{{ portfolio.city }}</strong>
-            {% else %}
-                <span class="empty">Данных нет</span>
+            {% if has_portfolio %}
+            <button type="button" id="cancel-portfolio-btn" class="btn btn-pill-outline edit-only">Отмена</button>
             {% endif %}
         </div>
-        <div class="param-row">
-            <span class="param-label">Финансирование</span>
-            {% if portfolio.budget is none %}
-                <span class="empty">Данных нет</span>
-            {% elif portfolio.budget %}
-                <strong>Только бюджет</strong>
-            {% else %}
-                <strong>Бюджет и платное</strong>
-            {% endif %}
-        </div>
-    </section>
+    </header>
+    <p id="portfolio-status" class="form-hint" role="status" hidden></p>
 
-    <section class="bento-card bento-wide">
-        <div class="card-top-row">
-            <span class="card-index">
-                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="8" r="6"/>
-                    <path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/>
-                </svg>
-                <span>Бонусные баллы</span>
-            </span>
-        </div>
-        <h2>Индивидуальные достижения</h2>
-        {% if portfolio.individual_achievements %}
-            <ul class="tag-list">
-                {% for item in portfolio.individual_achievements %}
-                <li class="tag-item">{{ item }}</li>
+    <div class="bento-portfolio" id="portfolio-fields">
+        <section class="bento-card">
+            {{ heading("Баллы ЕГЭ", "M3 19h18M6 15V9m6 6V4m6 11v-4") }}
+            <div class="view-only">
+                <ul class="score-list">
+                    {% for subject, score in (portfolio.ege_scores or {}).items() %}
+                    <li>
+                        <span>{{ subject }}</span>
+                        <strong>{{ score }}</strong>
+                        <span class="score-track" aria-hidden="true"><span style="width: {{ score|int }}%"></span></span>
+                    </li>
+                    {% else %}
+                    <li class="empty">Баллы пока не указаны</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            <div class="form-block edit-only">
+                <div id="ege-rows">
+                    {% for subject, score in (portfolio.ege_scores or {}).items() %}
+                    <div class="form-row" data-ege-row>
+                        <select class="ege-subject" aria-label="Предмет ЕГЭ">
+                            {% for option in ege_subjects %}
+                            <option value="{{ option }}" {% if option == subject %}selected{% endif %}>{{ option }}</option>
+                            {% endfor %}
+                            {% if subject not in ege_subjects %}
+                            <option value="{{ subject }}" selected>{{ subject }}</option>
+                            {% endif %}
+                        </select>
+                        <input type="number" class="ege-score" min="0" max="100" value="{{ score }}"
+                               placeholder="Балл" aria-label="Балл ЕГЭ">
+                        <button type="button" class="btn btn-sm btn-pill-outline remove-row"
+                                aria-label="Удалить предмет">−</button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn btn-sm btn-pill-outline" id="add-ege-row">+ Добавить предмет</button>
+            </div>
+        </section>
+
+        <section class="bento-card">
+            {{ heading("Параметры поиска", "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z") }}
+            <dl class="view-only">
+                {% for label, value in [
+                    ("Города обучения", cities|join(", ") or "Любой город"),
+                    ("Направление", portfolio.direction or "Любое направление"),
+                    ("Финансирование", "Бюджет и платное" if funding|length == 2 else ("Только платное" if "paid" in funding else "Только бюджет"))
+                ] %}
+                <div class="param-row">
+                    <dt class="param-label">{{ label }}</dt>
+                    <dd>{{ value }}</dd>
+                </div>
                 {% endfor %}
-            </ul>
-        {% else %}
-            <p class="empty">Данных нет</p>
-        {% endif %}
-    </section>
-
-    <section class="bento-card bento-wide" id="portfolio-editor">
-        <div class="card-top-row">
-            <span class="card-index">
-                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 20h9"/>
-                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z"/>
-                </svg>
-                <span>Редактирование</span>
-            </span>
-        </div>
-        <h2>Заполните профиль</h2>
-        <p class="form-hint">Данные сохранятся только после подтверждения кнопкой «Сохранить портфель».</p>
-
-        <div class="form-block">
-            <span class="param-label">Баллы ЕГЭ</span>
-            <div id="ege-rows">
-                {% for subject, score in (portfolio.ege_scores or {}).items() %}
-                <div class="form-row" data-ege-row>
-                    <select class="ege-subject" aria-label="Предмет ЕГЭ">
-                        {% for option in ege_subjects %}
-                        <option value="{{ option }}" {% if option == subject %}selected{% endif %}>{{ option }}</option>
-                        {% endfor %}
-                        {% if subject not in ege_subjects %}
-                        <option value="{{ subject }}" selected>{{ subject }}</option>
+            </dl>
+            <div class="form-grid edit-only">
+                <div class="form-field city-picker">
+                    <label class="param-label" for="portfolio-city">Города обучения</label>
+                    <div class="city-selection" id="selected-cities" aria-live="polite">
+                        {%- for city in cities %}
+                        <button type="button" class="city-choice" data-city="{{ city }}"
+                                aria-label="Убрать город {{ city }}">{{ city }}<span aria-hidden="true">×</span></button>
+                        {% endfor -%}
+                    </div>
+                    <div class="city-input">
+                        <input type="text" id="portfolio-city" list="catalog-cities" autocomplete="off"
+                               placeholder="Введите город" aria-describedby="city-hint">
+                        <datalist id="catalog-cities">
+                            {% for city in city_options %}<option value="{{ city }}"></option>{% endfor %}
+                        </datalist>
+                        <button type="button" class="btn btn-sm btn-pill-outline" id="add-city">+ Добавить</button>
+                    </div>
+                    <small id="city-hint">Оставьте список пустым для поиска по всем городам.</small>
+                </div>
+                <label class="form-field">
+                    <span class="param-label">Направление</span>
+                    <input type="text" id="portfolio-direction" value="{{ portfolio.direction or '' }}"
+                           placeholder="Например: математика и информатика">
+                </label>
+                <label class="form-field">
+                    <span class="param-label">Финансирование</span>
+                    <select id="portfolio-budget">
+                        <option value="budget" {% if funding == ["budget"] %}selected{% endif %}>Только бюджет</option>
+                        <option value="both" {% if funding|length == 2 %}selected{% endif %}>Бюджет и платное</option>
+                        {% if funding == ["paid"] %}
+                        <option value="paid" selected>Только платное</option>
                         {% endif %}
                     </select>
-                    <input type="number" class="ege-score" min="0" max="100" value="{{ score }}"
-                           placeholder="Балл" aria-label="Балл ЕГЭ">
-                    <button type="button" class="btn btn-sm btn-pill-outline remove-row"
-                            aria-label="Удалить предмет">−</button>
-                </div>
-                {% endfor %}
+                </label>
             </div>
-            <button type="button" class="btn btn-sm btn-pill-outline" id="add-ege-row">+ Добавить предмет</button>
-        </div>
+        </section>
 
-        <div class="form-grid">
-            <label class="form-field">
-                <span class="param-label">Город обучения</span>
-                <input type="text" id="portfolio-city" value="{{ portfolio.city or '' }}"
-                       placeholder="Например: Санкт-Петербург">
-            </label>
-            <label class="form-field">
-                <span class="param-label">Направление</span>
-                <input type="text" id="portfolio-direction" value="{{ portfolio.direction or '' }}"
-                       placeholder="Например: математика и информатика">
-            </label>
-            <label class="form-field">
-                <span class="param-label">Финансирование</span>
-                <select id="portfolio-budget">
-                    <option value="budget" {% if portfolio.budget %}selected{% endif %}>Только бюджет</option>
-                    <option value="both" {% if not portfolio.budget %}selected{% endif %}>Бюджет и платное</option>
-                </select>
-            </label>
-        </div>
-
-        <div class="form-block">
-            <span class="param-label">Индивидуальные достижения</span>
-            <div id="achievement-rows">
-                {% for item in portfolio.individual_achievements or [] %}
-                <div class="form-row" data-achievement-row>
-                    <input type="text" class="achievement-text" value="{{ item }}"
-                           placeholder="Например: аттестат с отличием" aria-label="Индивидуальное достижение">
-                    <button type="button" class="btn btn-sm btn-pill-outline remove-row"
-                            aria-label="Удалить достижение">−</button>
-                </div>
-                {% endfor %}
+        <section class="bento-card">
+            {{ heading("Индивидуальные достижения", "M18 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM8 13l-1 9 5-3 5 3-1-9") }}
+            <div class="view-only">
+                {% if portfolio.individual_achievements %}
+                <ul class="tag-list">
+                    {% for item in portfolio.individual_achievements %}
+                    <li class="tag-item">{{ item }}</li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="empty">Достижения пока не добавлены</p>
+                {% endif %}
             </div>
-            <button type="button" class="btn btn-sm btn-pill-outline" id="add-achievement-row">+ Добавить достижение</button>
-        </div>
+            <div class="form-block edit-only">
+                <div id="achievement-rows">
+                    {% for item in portfolio.individual_achievements or [] %}
+                    <div class="form-row" data-achievement-row>
+                        <input type="text" class="achievement-text" value="{{ item }}"
+                               placeholder="Например: аттестат с отличием" aria-label="Индивидуальное достижение">
+                        <button type="button" class="btn btn-sm btn-pill-outline remove-row"
+                                aria-label="Удалить достижение">−</button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn btn-sm btn-pill-outline" id="add-achievement-row">+ Добавить достижение</button>
+            </div>
+        </section>
 
-        <div class="form-block">
-            <span class="param-label">Олимпиады</span>
-            <div id="olympiad-rows">
+        <section class="bento-card">
+            {{ heading("Олимпиады", "M7 3h10v6a5 5 0 0 1-10 0zM7 5H3q0 7 6 7M17 5h4q0 7-6 7M12 14v6m-5 1h10") }}
+            <div class="view-only">
                 {% for item in portfolio.olympiads or [] %}
-                <div class="form-row" data-olympiad-row>
-                    <input type="text" class="olympiad-name" value="{{ item.name }}"
-                           placeholder="Название" aria-label="Название олимпиады">
-                    <input type="text" class="olympiad-result" value="{{ item.result }}"
-                           placeholder="Результат" aria-label="Результат олимпиады">
-                    <button type="button" class="btn btn-sm btn-pill-outline remove-row"
-                            aria-label="Удалить олимпиаду">−</button>
+                <div class="param-row">
+                    <span>{{ item.name }}</span>
+                    <strong>{{ item.result }}</strong>
                 </div>
+                {% else %}
+                <p class="empty">Олимпиады пока не добавлены</p>
                 {% endfor %}
             </div>
-            <button type="button" class="btn btn-sm btn-pill-outline" id="add-olympiad-row">+ Добавить олимпиаду</button>
-        </div>
-    </section>
+            <div class="form-block edit-only">
+                <div id="olympiad-rows">
+                    {% for item in portfolio.olympiads or [] %}
+                    <div class="form-row" data-olympiad-row data-original-index="{{ loop.index0 }}">
+                        <input type="text" class="olympiad-name" value="{{ item.name }}"
+                               placeholder="Название" aria-label="Название олимпиады">
+                        <input type="text" class="olympiad-result" value="{{ item.result }}"
+                               placeholder="Результат" aria-label="Результат олимпиады">
+                        <button type="button" class="btn btn-sm btn-pill-outline remove-row"
+                                aria-label="Удалить олимпиаду">−</button>
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn btn-sm btn-pill-outline" id="add-olympiad-row">+ Добавить олимпиаду</button>
+            </div>
+        </section>
+    </div>
+    <div class="portfolio-bottom" {% if not has_portfolio %}hidden{% endif %}>
+        <button type="button" id="delete-portfolio-btn" class="btn btn-sm btn-pill-outline edit-only"
+                data-endpoint="/portfolio/delete">Удалить портфель</button>
+        <a href="/programs" class="btn btn-pill-accent view-only">
+            Перейти к программам
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+        </a>
+    </div>
 </div>
 
 <script id="portfolio-data" type="application/json">{{ portfolio | tojson }}</script>

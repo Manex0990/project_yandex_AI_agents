@@ -42,6 +42,24 @@ OLYMPIAD_REQUIRED = {"name", "result"}
 OLYMPIAD_OPTIONAL = {"profile", "status", "year", "grade", "exam_to_confirm"}
 
 
+def selected_funding(profile):
+    """Формы финансирования в портфеле v2 и в старой форме с флагом budget."""
+    preferences = profile.get("funding_preferences")
+    if preferences:
+        return [kind for kind in FUNDING_OPTIONS if kind in preferences]
+    return ["budget", "paid"] if profile.get("budget") is False else ["budget"]
+
+
+def selected_cities(profile):
+    """Города в порядке выбора, с поддержкой старого поля city."""
+    values = profile.get("cities") or [profile.get("city")]
+    cities = {}
+    for value in values:
+        if isinstance(value, str) and (name := " ".join(value.split())):
+            cities.setdefault(name.casefold().replace("ё", "е"), name)
+    return list(cities.values())
+
+
 def validate_portfolio(data):
     """Возвращает список нарушений схемы портфеля; пустой список — данные валидны."""
     errors = []
