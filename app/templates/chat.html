@@ -29,7 +29,7 @@
 
 <div class="bento-chat">
     <section class="bento-card" aria-label="Окно диалога">
-        <div id="messages" class="messages">
+        <div id="messages" class="messages" role="log" aria-live="polite">
             {% if messages %}
                 {% for msg in messages %}
                 <div class="message {{ msg.role }}">

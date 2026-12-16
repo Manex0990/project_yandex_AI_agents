@@ -1,118 +1,127 @@
-# Yandex AI Agents — Веб-приложение для помощи абитуриентам
+# Yandex AI Agents — Навигатор абитуриента
 
-Веб-приложение на Flask с чатом, портфелем абитуриента и каталогом программ.
+Веб-приложение на Flask: чат с ассистентом по приёму в вузы, портфель
+абитуриента и каталог программ. Каждый факт о правилах приёма подтверждается
+ссылкой «вуз → документ → страница»; если данных в корпусе нет — ассистент
+честно отвечает «данных нет», а не додумывает.
 
-## Быстрый старт
+## Быстрый старт за 5 минут
 
-### Требования
+Один шаг — одна команда; команда старта тоже одна.
 
-- Python 3.11+
-- pip
-- GNU Make (в Linux/macOS установлен по умолчанию; для Windows при необходимости: `winget install ezwinports.make` или используйте команды без `make` ниже)
+1. **Клонировать и перейти в папку:**
 
-### Установка и запуск
+   ```bash
+   git clone <url>
+   cd project_yandex_AI_agents
+   ```
 
-1. **Клонировать репозиторий и перейти в папку проекта:**
+2. **Создать и активировать окружение:**
 
-```bash
-git clone <url>
-cd project_yandex_AI_agents
-```
+   Windows (PowerShell):
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1
+   ```
 
-2. **Создать и активировать виртуальное окружение:**
-
-Linux / macOS / Git Bash:
-```bash
-python -m venv .venv
-source .venv/bin/activate
-```
-
-Windows (PowerShell):
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-```
+   Linux / macOS / Git Bash:
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   ```
 
 3. **Установить зависимости:**
 
-```bash
-make install
-```
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-Или без `make` (универсально для любой ОС):
+   Или `make install`.
 
-```bash
-pip install -r requirements.txt
-```
+4. **Настроить окружение** — скопировать шаблон и заполнить секреты
+   (`YANDEX_API_KEY`, `YANDEX_FOLDER_ID`, `FLASK_SECRET_KEY`; имена моделей
+   и URI эмбеддингов уже в шаблоне):
 
-4. **Настроить окружение:**
+   Windows:
+   ```powershell
+   copy .env.example .env
+   ```
 
-Linux / macOS / Git Bash:
-```bash
-cp .env.example .env
-```
+   Linux / macOS / Git Bash:
+   ```bash
+   cp .env.example .env
+   ```
 
-Windows (PowerShell):
-```powershell
-copy .env.example .env
-```
-*(При необходимости заполните `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` и `FLASK_SECRET_KEY` в `.env`.)*
+5. **Запустить приложение:**
 
-5. **Запустить приложение одной командой:**
+   ```bash
+   flask --app app run --debug
+   ```
 
-```bash
-make run
-```
+   Или `make run`.
 
-Или без `make`:
+6. **Открыть в браузере:** <http://127.0.0.1:5000> — откроется страница чата.
 
-```bash
-flask --app app run --debug
-```
+### Проверено на
 
-6. **Открыть в браузере:**
-
-```text
-http://127.0.0
-```
+- ОС: Windows 11 (эта сборка). Команды без `make` даны для любой ОС.
+- Python 3.11.9.
+- Зависимости — `requirements.txt` (Flask 3.x, openai, mcp 2.3).
+- Таймерный прогон README «свежими руками» (Александр или Арсений) и запись
+  в docs/PROGRESS.md — часть ТЗ 4-1 недели 4 (W1.5).
 
 ### Проверка качества
 
 - **Smoke-тесты:** `make test` (или `python -m pytest -q`)
-- **Проверка стиля:** `make check` (или `python -m ruff check app tests`)
-- **Полная петля качества (ruff + pytest):** `make gate` (или `bash scripts/review_gate.sh` в Git Bash)
-- **Прогон арсенала атак (B6.3, ТЗ 3-3):** `python -m scripts.run_attacks` (протокол — `docs/attack_protocol.md`)
+- **Стиль:** `make check` (или `python -m ruff check app tests scripts`)
+- **Полная петля качества (ruff + pytest):** `make gate` (или `bash scripts/review_gate.sh`)
+- **Арсенал атак (B6.3):** `python -m scripts.run_attacks` — протокол docs/attack_protocol.md
+- **ai-ревью (D-17):** `python -m scripts.run_judge` — отчёт docs/judge_report.md (нужен `.env`)
 
-> **Перед коммитом / мержем:** всегда запускайте полную петлю качества (`make gate` или `bash scripts/review_gate.sh`) — она последовательно проверит стиль (`ruff check`) и тесты (`pytest -q`) и остановится при первой ошибке.
+> **Перед коммитом / мержем:** всегда запускайте полную петлю качества
+> (`make gate`) — она проверит стиль и тесты и остановится при первой ошибке.
 
-### Структура проекта
+## Известные проблемы (backlog)
+
+Незакрытые проблемы помечаются «известная проблема» и на защите не показываются
+(D-15).
+
+- ai-ревью (scripts/run_judge.py): первый живой прогон ещё не выполнен — в среде
+  сборки нет `.env`. Прогон судьи, счёт по кейсам и распределение правок —
+  за автором (docs/judge_report.md, D-17).
+- README: таймерный прогон «свежими руками» ещё не выполнен (W1.5).
+
+## Структура проекта
 
 ```text
 app/              — Flask-приложение
 ├── __init__.py   — фабрика create_app()
 ├── routes/       — HTTP-эндпоинты
 ├── services/     — бизнес-логика, память, безопасность
+├── prompts/      — системные промпты ролей
 ├── templates/    — Jinja2-шаблоны
 └── static/       — CSS, JS, изображения
-scripts/          — служебные скрипты (review_gate.sh и др.)
+scripts/          — служебные скрипты (review_gate.sh, run_attacks.py, run_judge.py)
 tests/            — pytest-тесты
 docs/             — документация и файлы правды
 ```
 
-### Эндпоинты
+## Эндпоинты
 
 | Метод | Путь | Описание |
 |---|---|---|
+| GET | `/` | Редирект на `/chat` |
 | GET | `/health` | Проверка живости (JSON) |
 | GET | `/chat` | Страница чата с историей сессий и источниками |
 | GET | `/chat/sessions` | Список сессий (JSON для JS) |
-| POST | `/chat/send` | Отправка сообщения в чат (JSON) |
+| POST | `/chat/send` | Отправка сообщения в чат (JSON или SSE-стрим) |
 | GET | `/portfolio` | Портфель абитуриента |
 | GET | `/programs` | Каталог программ |
 
 ## Авторы
 
 Проект выполняется в рамках курса. Зоны ответственности:
+
 - **Александр** — данные, корпус, каталог, MCP-сервер
 - **Арсений** — агенты, память, безопасность
 - **Юля** — веб-интерфейс, петля качества, протокол демо
