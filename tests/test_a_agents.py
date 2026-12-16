@@ -1255,6 +1255,22 @@ def test_chat_achievement_retrieves_rule_and_limit(monkeypatch):
     assert "4 балла" in text
 
 
+def test_chat_olympiad_uses_university_rules(monkeypatch):
+    from app.search import load_search
+
+    search = load_search(use_embeddings=False)
+    monkeypatch.setattr(orchestrator, "_corpus", search)
+    for question in (
+        "что дает победа в ВСОШ по математике в СПбГУ",
+        "призер олимпиады по физике в Санкт-Петербургском государственном университете",
+    ):
+        sources, text = orchestrator._consultation_sources(question)
+        assert sources and all(item.startswith("СПбГУ →") for item in sources)
+        assert any("7.4.1" in item for item in sources)
+        assert "всероссийской олимпиады" in text.casefold()
+        assert "Право:" in text
+
+
 def test_chat_sources_require_legal_review():
     sources = ["МЭИ → Правила → стр. 93"]
     for answer, opinion in (("Факт [9]", "[9]"), ("Факт [1]", "[2]")):

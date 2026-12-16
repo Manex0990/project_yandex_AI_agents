@@ -904,11 +904,230 @@ def _achievement_chunks(search, question, code):
                     yield chunk
 
 
+OLYMPIAD_QUESTION = re.compile(r"олимпиад|всош|\bвош\b", re.IGNORECASE)
+OLYMPIAD_SECTIONS = ("7.4", "7.4.1", "7.5", "7.6")
+
+
+def _profile_mentioned(profile, text):
+    from app.mcp_server import normalize
+
+    word = normalize(profile).split()[0]
+    return word[: max(4, len(word) - 2)] in text
+
+
+def _name_in_text(name, text):
+    from app.mcp_server import normalize
+
+    words = re.findall(r"[а-яa-z]+", normalize(name))
+    if not words:
+        return False
+    tokens = re.findall(r"[а-яa-z]+", text)
+    if len(words) == 1:
+        return words[0] in tokens
+    for word in words:
+        stem = word[: max(4, len(word) - 2)] if len(word) > 4 else word
+        if not any(token.startswith(stem) for token in tokens):
+            return False
+    return True
+
+
+def _mentioned_universities(search, question):
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH, normalize
+
+    organizations = set(search.lexical_index().mentioned_organizations(question))
+    text = normalize(question)
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    chunk_names = {chunk["university"] for chunk in search.chunks}
+    for entry in aliases:
+        names = [entry["university"], entry["short"], *entry["aliases"]]
+        if any(name and _name_in_text(name, text) for name in names):
+            organization = entry.get("chunk") or entry["university"]
+            if organization in chunk_names:
+                organizations.add(organization)
+    return organizations
+
+
+def _olympiad_universities(organizations):
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH, normalize
+
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    matched = []
+    for organization in organizations:
+        name = normalize(organization)
+        entry = next(
+            (
+                entry
+                for entry in aliases
+                if name
+                in {
+                    normalize(entry["university"]),
+                    normalize(entry["short"]),
+                    *[normalize(alias) for alias in entry["aliases"]],
+                }
+            ),
+            None,
+        )
+        matched.append((organization, entry["university"] if entry else organization))
+    return matched
+
+
+def _olympiad_primary_source(row):
+    from app.mcp_server import normalize
+
+    sources = row.get("sources") or []
+    for source in sources:
+        if "Пункт" in (source.get("section") or "") and "олимпиад" in normalize(
+            source.get("quote") or ""
+        ):
+            return source
+    for source in sources:
+        if "Приложение 9" in (source.get("section") or ""):
+            return source
+    return sources[0] if sources else None
+
+
+def _olympiad_program_source(row):
+    sources = row.get("sources") or []
+    code = row.get("program_code") or ""
+    for source in sources:
+        section = source.get("section") or ""
+        quote = source.get("quote") or ""
+        if section.startswith(("Приложение 4.", "Приложение 9")) and (
+            code in section or code in quote
+        ):
+            return source
+    return None
+
+
+def _olympiad_chunks(search, question):
+    from app.mcp_server import normalize, read_olympiads
+
+    if not OLYMPIAD_QUESTION.search(question):
+        return []
+    organizations = _mentioned_universities(search, question)
+    if not organizations:
+        return []
+    matched = _olympiad_universities(organizations)
+    catalog_names = {university for _, university in matched}
+    rows = [
+        row
+        for row in read_olympiads()
+        if row["campaign"] == 2026 and row["university"] in catalog_names
+    ]
+    if not rows:
+        return []
+    text = normalize(question)
+    if re.search(r"всош|\bвош\b", text):
+        text += " всероссийская олимпиада школьников"
+    profiles = []
+    for row in rows:
+        for profile in re.findall(r"Профиль «([^»]+)»", row["condition"]):
+            if profile not in profiles and _profile_mentioned(profile, text):
+                profiles.append(profile)
+    if profiles:
+        rows = [
+            row
+            for row in rows
+            if any(
+                normalize(profile) in normalize(row["condition"])
+                for profile in profiles
+            )
+        ]
+    if re.search(r"всош|\bвош\b|всероссийск", text):
+        rows = [
+            row
+            for row in rows
+            if "всероссийской олимпиады школьников" in normalize(row["condition"])
+        ]
+    winner = re.search(r"побед|выигр|первое место", text)
+    prize = re.search(r"приз[её]р", text)
+    if winner or prize:
+        rows = [
+            row
+            for row in rows
+            if (not winner or "победител" in normalize(row["condition"]))
+            and (not prize or "призер" in normalize(row["condition"]))
+        ]
+    if not rows:
+        return []
+
+    documents = {}
+    for chunk in search.chunks:
+        if chunk["university"] in organizations:
+            documents.setdefault(chunk["university"], chunk["document"])
+    short = {
+        university: organization for organization, university in matched
+    }
+    chunks = []
+    for chunk in search.chunks:
+        if chunk["university"] not in organizations:
+            continue
+        if chunk.get("section") not in OLYMPIAD_SECTIONS:
+            continue
+        if len(chunk["text"].strip()) < 20:
+            continue
+        if (
+            chunk.get("section") == "7.4.1"
+            and "всероссийской олимпиады" not in normalize(chunk["text"])
+        ):
+            continue
+        chunks.append(chunk)
+
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["condition"], row["right"]), []).append(row)
+    ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), item[0][0]))
+    for (condition, right), group in ordered[:3]:
+        row = group[0]
+        source = _olympiad_primary_source(row)
+        if source is None:
+            continue
+        organization = short[row["university"]]
+        document = documents.get(organization, source["document"])
+        section = re.sub(r"^Пункт\s+", "", source.get("section") or "")
+        page = source.get("page")
+        chunks.append(
+            {
+                "university": organization,
+                "document": document,
+                "section": section or None,
+                "page_start": page,
+                "page_end": page,
+                "text": (
+                    f"{condition} Право: {right}. "
+                    f"Программ с таким условием: {len(group)}."
+                ),
+            }
+        )
+        for example in group[:2]:
+            source = _olympiad_program_source(example)
+            if source is None:
+                continue
+            section = re.sub(r"^Пункт\s+", "", source.get("section") or "")
+            page = source.get("page")
+            chunks.append(
+                {
+                    "university": organization,
+                    "document": documents.get(organization, source["document"]),
+                    "section": section or None,
+                    "page_start": page,
+                    "page_end": page,
+                    "text": (
+                        f"{example['program_code']} {example['program']} — "
+                        f"право: {example['right']}."
+                    ),
+                }
+            )
+    return chunks
+
+
 def _consultation_sources(question, achievement=None):
     search = _corpus_search()
     chunks = []
     if isinstance(achievement, str) and achievement:
         chunks.extend(_achievement_chunks(search, question, achievement))
+    if not chunks:
+        chunks = _olympiad_chunks(search, question)
     if not chunks:
         chunks = search.lookup(question).get("chunks", [])
     sources = []
@@ -927,7 +1146,10 @@ def _consultation_sources(question, achievement=None):
         else:
             location = "страницы не подтверждены"
         if chunk.get("section"):
-            location = f"п. {chunk['section']}, {location}"
+            prefix = (
+                "" if chunk["section"].lower().startswith("приложение") else "п. "
+            )
+            location = f"{prefix}{chunk['section']}, {location}"
         source = f"{chunk['university']} → {chunk['document']} → {location}"
         sources.append(source)
         fragments.append(f"[{len(sources)}] {source}\n{chunk['text']}")
@@ -1002,6 +1224,8 @@ def chat_events(message, history):
             query = plan.get("query")
             if not isinstance(query, str) or not query.strip():
                 query = message
+            elif OLYMPIAD_QUESTION.search(message):
+                query = f"{query} {message}"
             yield {"event": "status", "agent": "Юрист", "text": "сверяет документы…"}
             available, fragments = _consultation_sources(query, plan.get("achievement"))
             opinion, _ = _ask(
