@@ -654,6 +654,7 @@ def test_chat_send_stream_sse(client, monkeypatch):
     final = events[-1]
     assert set(final) == {"event", "session_id", "reply", "sources"}
     assert final["session_id"] == events[0]["session_id"]
+    assert final["reply"] == "Условие уточнено."
     assert final["sources"][0]["page"] == "стр. 1"
     dialog = chats.read_dialog(final["session_id"])
     assert [m["text"] for m in dialog["messages"]] == ["Вопрос", final["reply"]]
@@ -732,3 +733,68 @@ def test_programs_reuse_selection_until_profile_changes(client, monkeypatch):
     profile["city"] = "Казань"
     assert "Казань" in client.get("/programs").get_data(as_text=True)
     assert calls == ["Москва", "Казань"]
+
+
+def test_plain_chat_reply_keeps_sources_scores_and_codes(client, monkeypatch):
+    from app.services import chats
+
+    def stream(message, history):
+        yield {
+            "event": "final",
+            "reply": (
+                "### **Поступление**\n\n1. *Физика* — 80 [1].\n"
+                "2) Код 09.03.01.\n[1] [2]"
+            ),
+            "sources": ["Вуз → Правила → с. 2", "Вуз → Приказ → с. 5"],
+        }
+
+    monkeypatch.setattr("app.orchestrator.chat_events", stream)
+    question = "**Мой вопрос** [1]"
+    data = client.post("/chat/send", json={"message": question}).get_json()
+    assert data["reply"] == "Поступление\n\nФизика — 80.\nКод 09.03.01."
+    assert len(data["sources"]) == 2
+    messages = chats.read_dialog(data["session_id"])["messages"]
+    assert messages[0]["text"] == question
+    assert messages[1]["text"] == data["reply"]
+
+
+def test_history_formats_only_assistant_text(client):
+    from app.services import chats
+
+    dialog = chats.create_dialog()
+    chats.append_message(dialog, "user", "**ЕГЭ** [1]")
+    old = "Баллы за _ГТО_ [2] — 5. Стоимость 2 * 300 000 ₽."
+    chats.append_message(dialog, "assistant", old, ["Вуз → Правила → с. 2"])
+    html = client.get(f"/chat?session_id={dialog}").get_data(as_text=True)
+    assert "**ЕГЭ** [1]" in html
+    assert "Баллы за ГТО — 5. Стоимость 2 * 300 000 ₽." in html
+    assert 'data-page="с. 2"' in html
+    assert chats.read_dialog(dialog)["messages"][-1]["text"] == old
+
+
+def test_chat_table_survives_reload_and_keeps_first_row(client, monkeypatch):
+    def stream(message, history):
+        yield {
+            "event": "final",
+            "reply": (
+                "kind: programs\nround: 1\n\n## СПИСОК\n"
+                "Физика | Вуз А | 85 | надёжные\n"
+                "Химия | Вуз Б | 86 | средние\n\n"
+                "## ТАКЖЕ РАССМОТРИТЕ\n"
+                "| **Программа** | Вуз | Цена | Год |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Дизайн | Вуз В | 300 000 ₽ | 2026 |\n\n"
+                "Ориентир по статистике [1]."
+            ),
+            "sources": ["Вуз → Правила → с. 2"],
+        }
+
+    monkeypatch.setattr("app.orchestrator.chat_events", stream)
+    data = client.post("/chat/send", json={"message": "Сравни"}).get_json()
+    assert data["blocks"][0]["rows"][0][0] == "Физика"
+    assert data["blocks"][2]["columns"] == ["Программа", "Вуз", "Цена", "Год"]
+    html = client.get(f"/chat?session_id={data['session_id']}").get_data(as_text=True)
+    assert html.count('class="chat-programs"') == 2
+    assert "<td>Физика</td>" in html and "<td>300 000 ₽</td>" in html
+    assert "Ориентир по статистике." in html and 'data-page="с. 2"' in html
+    assert "kind: programs" not in html and "**Программа**" not in html

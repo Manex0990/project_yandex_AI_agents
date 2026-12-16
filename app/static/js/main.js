@@ -379,9 +379,54 @@ document.addEventListener("DOMContentLoaded", () => {
     const newChatSidebar = document.getElementById("new-chat-sidebar");
     const sessionList = document.getElementById("session-list");
 
+    // В пределах вкладки запоминаем только идентификатор, без текста сообщений.
+    const chatLinks = document.querySelectorAll('.site-header a[href="/chat"]');
+    function chatUrl(id) {
+        return id ? "/chat?session_id=" + encodeURIComponent(id) : "/chat";
+    }
+    function syncChatLinks() {
+        const id = sessionInput ? sessionInput.value : sessionStorage.getItem("activeDialog");
+        chatLinks.forEach(link => { link.href = chatUrl(id); });
+    }
+    function setDialog(id) {
+        sessionInput.value = id;
+        if (id) sessionStorage.setItem("activeDialog", id);
+        else sessionStorage.removeItem("activeDialog");
+        history.replaceState(history.state, "", chatUrl(id));
+        syncChatLinks();
+    }
+    window.addEventListener("pageshow", syncChatLinks);
     if (!form || !input || !messagesDiv) {
+        syncChatLinks();
         return;
     }
+    setDialog(sessionInput.value);
+
+    function welcome() {
+        messagesDiv.replaceChildren(document.getElementById("welcome-template").content.cloneNode(true));
+    }
+
+    function resizeInput() {
+        input.style.height = "auto";
+        input.style.height = input.scrollHeight + "px";
+    }
+
+    if (!messagesDiv.childElementCount) welcome();
+    else messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    messagesDiv.addEventListener("click", (event) => {
+        const starter = event.target.closest(".starter");
+        if (!starter || input.disabled) return;
+        input.value = starter.querySelector("span").textContent;
+        resizeInput();
+        input.focus();
+    });
+    input.addEventListener("input", resizeInput);
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            form.requestSubmit();
+        }
+    });
 
     function createSourceLink(src, className) {
         const link = document.createElement("a");
@@ -405,7 +450,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const label = document.createElement("span");
         label.className = "message-sources-label";
-        label.textContent = "Источники ответа:";
+        label.textContent = "Источники";
         box.appendChild(label);
 
         const list = document.createElement("div");
@@ -417,7 +462,36 @@ document.addEventListener("DOMContentLoaded", () => {
         return box;
     }
 
-    function appendMessage(role, text, extraClass = "", sources = null) {
+    function replyBlock(block) {
+        if (!block.rows) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = block.text;
+            return paragraph;
+        }
+        const wrapper = document.createElement("div");
+        wrapper.className = "reply-table";
+        wrapper.tabIndex = 0;
+        wrapper.setAttribute("role", "region");
+        wrapper.setAttribute("aria-label", "Подбор программ");
+        const table = document.createElement("table");
+        table.className = "chat-programs";
+        const head = table.createTHead().insertRow();
+        for (const column of block.columns) {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = column;
+            head.appendChild(th);
+        }
+        const body = table.createTBody();
+        for (const cells of block.rows) {
+            const row = body.insertRow();
+            for (const value of cells) row.insertCell().textContent = value;
+        }
+        wrapper.appendChild(table);
+        return wrapper;
+    }
+
+    function appendMessage(role, text, extraClass = "", sources = null, blocks = null) {
         const emptyState = document.getElementById("chat-empty-state");
         if (emptyState) {
             emptyState.remove();
@@ -430,11 +504,8 @@ document.addEventListener("DOMContentLoaded", () => {
         meta.className = "message-meta";
         meta.textContent = role === "user" ? "Вы" : "Ассистент";
 
-        const paragraph = document.createElement("p");
-        paragraph.textContent = text;
-
         msgWrapper.appendChild(meta);
-        msgWrapper.appendChild(paragraph);
+        for (const block of blocks || [{ text }]) msgWrapper.appendChild(replyBlock(block));
 
         if (role === "assistant" && sources?.length) {
             msgWrapper.appendChild(buildInlineSourcesBlock(sources));
@@ -455,7 +526,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!Array.isArray(sources) || sources.length === 0) {
             const empty = document.createElement("p");
             empty.className = "empty";
-            empty.textContent = "Данных нет";
+            empty.textContent = "Здесь появятся документы, на которые опирается ответ.";
             sourcesDiv.appendChild(empty);
             return;
         }
@@ -478,7 +549,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (sessions.length === 0) {
                     const empty = document.createElement("p");
                     empty.className = "empty";
-                    empty.textContent = "Данных нет";
+                    empty.textContent = "Здесь сохранятся ваши диалоги.";
                     sessionList.appendChild(empty);
                     return;
                 }
@@ -505,7 +576,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function switchSession(sessionId) {
         if (!sessionInput) return;
-        sessionInput.value = sessionId;
+        setDialog(sessionId);
         updateClearButton();
 
         if (sessionList) {
@@ -514,67 +585,43 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
 
-        fetch(`/chat?session_id=${encodeURIComponent(sessionId)}`)
-            .then((r) => r.text())
+        fetch(chatUrl(sessionId))
+            .then((r) => {
+                if (!r.ok) throw new Error("Не удалось открыть диалог");
+                return r.text();
+            })
             .then((html) => {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, "text/html");
                 const msgElements = doc.querySelectorAll(".messages .message");
-                messagesDiv.textContent = "";
-
-                if (msgElements.length === 0) {
+                if (sessionInput.value !== sessionId) return;
+                if (!msgElements.length) {
                     resetChat(false);
                     return;
                 }
-
-                let lastSources = [];
-                msgElements.forEach((el) => {
-                    const role = el.classList.contains("user") ? "user" : "assistant";
-                    const textEl = el.querySelector("p");
-                    const chipEls = el.querySelectorAll(".source-chip");
-                    const msgSources = Array.from(chipEls).map((chip) => ({
-                        university: chip.dataset.university || "",
-                        document: chip.dataset.document || "",
-                        page: chip.dataset.page || "",
-                        snippet: chip.dataset.snippet || "",
-                        url: chip.getAttribute("href") || "#",
-                    }));
-                    if (role === "assistant") {
-                        lastSources = msgSources;
-                    }
-                    if (textEl) {
-                        appendMessage(role, textEl.textContent, "", msgSources);
-                    }
-                });
-                renderSidebarSources(lastSources);
+                // Переносим весь ответ вместе с таблицами, абзацами и источниками.
+                messagesDiv.replaceChildren(...msgElements);
+                const sidebar = doc.getElementById("sources");
+                if (sidebar && sourcesDiv) sourcesDiv.replaceChildren(...sidebar.childNodes);
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
             })
             .catch(() => {
-                appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+                if (sessionInput.value === sessionId) {
+                    appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+                }
             });
     }
 
     function resetChat(clearSession = true) {
         if (clearSession && sessionInput) {
-            sessionInput.value = "";
+            setDialog("");
         }
         if (sessionList) {
             sessionList.querySelectorAll(".session-item").forEach((item) => {
                 item.classList.remove("active");
             });
         }
-        messagesDiv.textContent = "";
-        const emptyBox = document.createElement("div");
-        emptyBox.id = "chat-empty-state";
-        emptyBox.className = "empty-box";
-        const emptyIdx = document.createElement("span");
-        emptyIdx.className = "empty-index";
-        emptyIdx.textContent = "00";
-        const emptyText = document.createElement("p");
-        emptyText.className = "empty";
-        emptyText.textContent = "Начат новый диалог. Задайте первый вопрос ниже.";
-        emptyBox.appendChild(emptyIdx);
-        emptyBox.appendChild(emptyText);
-        messagesDiv.appendChild(emptyBox);
+        welcome();
         renderSidebarSources([]);
         updateClearButton();
         input.focus();
@@ -602,7 +649,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function updateClearButton() {
         if (!clearDialogBtn) return;
-        clearDialogBtn.disabled = !(sessionInput && sessionInput.value);
+        clearDialogBtn.disabled = input.disabled || !(sessionInput && sessionInput.value);
     }
 
     if (clearDialogBtn) {
@@ -636,19 +683,23 @@ document.addEventListener("DOMContentLoaded", () => {
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
-        if (!message) {
+        if (!message || input.disabled) {
             return;
         }
         const currentSessionId = sessionInput ? sessionInput.value : "";
-        appendMessage("user", message);
+        appendMessage("user", message, "is-new");
         input.value = "";
+        resizeInput();
+        form.classList.add("sending");
         input.disabled = true;
+        sessionList.inert = true;
+        newChatBtn.disabled = true;
         if (sendBtn) {
             sendBtn.disabled = true;
         }
         const processDetails = document.createElement("details");
-        processDetails.className = "process-card";
-        processDetails.open = true;
+        updateClearButton();
+        processDetails.className = "process-card thinking";
         const processSummary = document.createElement("summary");
         processSummary.className = "process-head";
         processSummary.textContent = "Готовлю ответ…";
@@ -658,12 +709,12 @@ document.addEventListener("DOMContentLoaded", () => {
         processDetails.appendChild(processLog);
         messagesDiv.appendChild(processDetails);
 
-        let activeStreamEl = null;
-        let activeAgent = "";
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
         let finalData = null;
         let lastError = null;
 
         function finalizeAssistant(errorMessage) {
+            processDetails.classList.remove("thinking");
             processSummary.textContent = errorMessage
                 ? "Процесс прерван с ошибкой"
                 : "Как подготовлен ответ";
@@ -673,14 +724,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             const sources = Array.isArray(finalData?.sources) ? finalData.sources : [];
-            appendMessage("assistant", finalData.reply || "Данных нет", "", sources);
+            const answer = appendMessage("assistant", finalData.reply || "Данных нет", "is-new", sources, finalData.blocks);
+            if (answer.offsetHeight > messagesDiv.clientHeight) {
+                messagesDiv.scrollTop -= answer.offsetHeight - messagesDiv.clientHeight + 12;
+            }
             renderSidebarSources(sources);
         }
 
         function handleStreamEvent(event) {
             if (event.event === "session") {
-                if (sessionInput && !currentSessionId && event.session_id) {
-                    sessionInput.value = event.session_id;
+                if (sessionInput && event.session_id) {
+                    setDialog(event.session_id);
                     updateClearButton();
                 }
                 return;
@@ -690,20 +744,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 step.className = "process-step";
                 step.textContent = `${event.agent}: ${event.text}`;
                 processLog.appendChild(step);
-                activeAgent = event.agent;
-                activeStreamEl = document.createElement("div");
-                activeStreamEl.className = "process-stream";
-                processLog.appendChild(activeStreamEl);
+                processSummary.textContent = step.textContent;
                 processLog.scrollTop = processLog.scrollHeight;
                 return;
             }
-            if (event.event === "delta") {
-                if (activeStreamEl && event.agent === activeAgent) {
-                    activeStreamEl.textContent += event.text;
-                    processLog.scrollTop = processLog.scrollHeight;
-                }
-                return;
-            }
+            // В потоке могут быть непроверенные ссылки. Показываем только итоговый текст.
             if (event.event === "error") {
                 lastError = event.text;
                 const step = document.createElement("div");
@@ -772,9 +817,13 @@ document.addEventListener("DOMContentLoaded", () => {
         finalizeAssistant(lastError || (finalData ? null : "Ответ не получен. Попробуйте ещё раз."));
         loadSessions();
         input.disabled = false;
+        form.classList.remove("sending");
+        sessionList.inert = false;
+        newChatBtn.disabled = false;
+        updateClearButton();
         if (sendBtn) {
             sendBtn.disabled = false;
         }
-        input.focus();
+        input.focus({ preventScroll: true });
     });
 });

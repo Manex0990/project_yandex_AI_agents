@@ -2,42 +2,54 @@
 {% block title %}Чат — Навигатор абитуриента{% endblock %}
 
 {% block content %}
-<section class="editorial-header">
+<section class="editorial-header chat-heading">
     <div>
-        <span class="eyebrow">Консультант по приёму</span>
         <h1>Чат с <span class="title-accent">ассистентом</span></h1>
     </div>
     <div class="editorial-actions">
-        <p class="lead-text">Спросите о минимальных баллах ЕГЭ, учёте олимпиад, квотах или стоимости обучения.</p>
         <div class="editorial-buttons">
-            <button type="button" id="new-chat-btn" class="btn btn-pill-outline">
+            <button type="button" id="new-chat-btn" class="btn btn-pill-accent">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 5v14M5 12h14"/>
                 </svg>
                 <span>Новый диалог</span>
             </button>
-            <button type="button" id="clear-dialog-btn" class="btn btn-pill-outline"
+            <button type="button" id="clear-dialog-btn" class="btn btn-pill-outline" aria-label="Очистить диалог" title="Очистить диалог"
                     data-endpoint="/chat/dialog/delete">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>
                 </svg>
-                <span>Очистить диалог</span>
             </button>
         </div>
     </div>
 </section>
 
 <div class="bento-chat">
-    <section class="bento-card" aria-label="Окно диалога">
-        <div id="messages" class="messages">
+    <section class="bento-card conversation" aria-label="Окно диалога">
+        <div id="messages" class="messages" role="log" aria-label="Сообщения">
             {% if messages %}
                 {% for msg in messages %}
                 <div class="message {{ msg.role }}">
                     <div class="message-meta">{{ 'Вы' if msg.role == 'user' else 'Ассистент' }}</div>
-                    <p>{{ msg.text }}</p>
+                    {% for block in msg.blocks %}
+                        {% if block.rows %}
+                        <div class="reply-table" tabindex="0" role="region" aria-label="Подбор программ">
+                            <table class="chat-programs">
+                                <thead><tr>{% for col in block.columns %}<th scope="col">{{ col }}</th>{% endfor %}</tr></thead>
+                                <tbody>
+                                {% for row in block.rows %}
+                                    <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                                {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <p>{{ block.text }}</p>
+                        {% endif %}
+                    {% endfor %}
                     {% if msg.role == 'assistant' and msg.sources %}
                         <div class="message-sources">
-                            <span class="message-sources-label">Источники ответа:</span>
+                            <span class="message-sources-label">Источники</span>
                             <div class="message-sources-list">
                                 {% for src in msg.sources %}
                                 <a href="{{ src.url or '#' }}"
@@ -55,48 +67,54 @@
                     {% endif %}
                 </div>
                 {% endfor %}
-            {% else %}
-                <div id="chat-empty-state" class="empty-box">
-                    <span class="empty-index">00</span>
-                    <p class="empty">Диалог пока пуст. Сформулируйте ваш первый вопрос ниже.</p>
-                </div>
             {% endif %}
         </div>
 
+        <template id="welcome-template">
+            <div id="chat-empty-state" class="empty-box">
+                <div class="campus-scene">
+                    <div class="welcome-copy">
+                        <h2>С чего начнём?</h2>
+                        <p>Помогу выбрать программу и разобраться в правилах приёма.</p>
+                    </div>
+                    <svg class="paper-plane" viewBox="0 0 64 52" aria-hidden="true">
+                        <path d="M1 22 63 1 43 50 26 35 15 43 16 29Z" fill="#fff8ec"/>
+                        <path d="M16 29 63 1 22 32 15 43Z" fill="#ebc498"/>
+                        <path d="m22 32 4 3-11 8Z" fill="#b87d44"/>
+                    </svg>
+                </div>
+                <div class="starters">
+                    {% for path,question in [
+                        ('M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v7','Какие программы подходят по моим баллам?'),
+                        ('M8 3h8v6a4 4 0 0 1-8 0z M8 5H3q0 7 6 7 M16 5h5q0 7-6 7 M12 13v6 M7 21h10','Что даёт диплом олимпиады при поступлении?'),
+                        ('M6 3h12v18H6z M9 7h6 M9 11h6 M9 15h3','Какие документы нужны для подачи заявления?')
+                    ] %}
+                    <button class="starter" type="button">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+                        <span>{{ question }}</span>
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+        </template>
+
         <form id="chat-form" class="chat-form" action="/chat/send" method="post">
             <input type="hidden" id="session-id" name="session_id" value="{{ session_id or '' }}">
-            <input type="text" id="message-input" name="message"
-                   placeholder="Например: Какие льготы даёт победа во ВсОШ в ВШЭ?"
-                   autocomplete="off" required>
-            <button type="submit" id="send-btn" class="btn btn-pill-accent">
+            <textarea id="message-input" name="message" rows="1" aria-label="Сообщение"
+                      placeholder="Спросите о поступлении…" required></textarea>
+            <button type="submit" id="send-btn" class="btn btn-pill-accent" aria-label="Отправить">
                 <span>Отправить</span>
                 <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
                 </svg>
             </button>
         </form>
-        <p class="form-hint">Для подбора попросите найти программы. Портфель можно изменить во вкладке «Портфель».</p>
+        <p class="form-hint">Для подбора по вашим баллам заполните <a href="/portfolio">портфель</a>.</p>
     </section>
 
     <aside class="chat-sidebar">
-        <div class="visual-card">
-            <img src="{{ url_for('static', filename='imgs/chat-hero.jpg') }}" alt="Навигация по поступлению">
-            <div class="visual-overlay">
-                <span class="visual-badge">AI Guide</span>
-                <p>Консультация по правилам приёма</p>
-            </div>
-        </div>
-
         <section class="bento-card" aria-labelledby="sources-heading">
-            <div class="card-top-row">
-                <span class="card-index">
-                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                        <polyline points="14 2 14 8 20 8"/>
-                    </svg>
-                    <span>Первоисточники</span>
-                </span>
-            </div>
             <h2 id="sources-heading">Источники ответа</h2>
             <div id="sources" class="sources">
                 {% if sources %}
@@ -114,21 +132,12 @@
                     </div>
                     {% endfor %}
                 {% else %}
-                    <p class="empty">Данных нет</p>
+                    <p class="empty">Здесь появятся документы, на которые опирается ответ.</p>
                 {% endif %}
             </div>
         </section>
 
         <section class="bento-card" aria-labelledby="history-heading">
-            <div class="card-top-row">
-                <span class="card-index">
-                    <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9"/>
-                        <polyline points="12 7 12 12 15 14"/>
-                    </svg>
-                    <span>Диалоги</span>
-                </span>
-            </div>
             <h2 id="history-heading">История диалогов</h2>
             <div id="session-list" class="session-list">
                 {% if sessions %}
@@ -140,7 +149,7 @@
                     </button>
                     {% endfor %}
                 {% else %}
-                    <p class="empty">Данных нет</p>
+                    <p class="empty">Здесь сохранятся ваши диалоги.</p>
                 {% endif %}
             </div>
         </section>
