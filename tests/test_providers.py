@@ -5,6 +5,19 @@ import pytest
 from app.providers import embeddings, yandex
 
 
+@pytest.mark.parametrize(
+    "model, expected",
+    [
+        ("glm-5.4", {"reasoning_effort": "low"}),
+        ("glm-5.4/latest", {"reasoning_effort": "low"}),
+        ("deepseek-v4.1-flash", {}),
+        ("yandexgpt-lite", {}),
+    ],
+)
+def test_reasoning_only_for_glm(model, expected):
+    assert yandex._reasoning_options(f"gpt://folder/{model}") == expected
+
+
 def test_ask_role_requires_env(monkeypatch, tmp_path):
     """Без ключей и base_url в окружении — понятный RuntimeError, не падение openai."""
     monkeypatch.setattr(yandex, "REPO_ROOT", tmp_path)

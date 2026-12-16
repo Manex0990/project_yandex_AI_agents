@@ -41,6 +41,12 @@ def _client(draft=False):
     return client, model_uri
 
 
+def _reasoning_options(model_uri):
+    if model_uri.endswith(("/glm-5.4", "/glm-5.4/latest")):
+        return {"reasoning_effort": "low"}
+    return {}
+
+
 def ask_role(role_file, data_block, draft=False):
     """Ответ роли: промпт из app/prompts/, данные — блок ДАННЫЕ (модель недоверия).
 
@@ -50,6 +56,7 @@ def ask_role(role_file, data_block, draft=False):
     prompt = (PROMPTS / role_file).read_text(encoding="utf-8")
     response = client.chat.completions.create(
         model=model_uri,
+        extra_body=_reasoning_options(model_uri),
         max_tokens=config.MAX_TOKENS,
         messages=[
             {"role": "system", "content": prompt},
@@ -72,6 +79,7 @@ def ask_role_stream(role_file, data_block, stats=None):
     prompt = (PROMPTS / role_file).read_text(encoding="utf-8")
     stream = client.chat.completions.create(
         model=model_uri,
+        extra_body=_reasoning_options(model_uri),
         max_tokens=config.MAX_TOKENS,
         stream=True,
         stream_options={"include_usage": True},
