@@ -42,10 +42,15 @@ def _confirmed(data):
 @portfolio_bp.route("/portfolio")
 def portfolio():
     """Страница портфеля — сохранённый профиль или пустой по схеме."""
+    from app.mcp_server import read_catalog
+
     saved = portfolio_store.read_portfolio()
     return render_template(
         "portfolio.html",
         portfolio=saved or _EMPTY_PORTFOLIO,
+        has_portfolio=saved is not None,
+        cities=portfolio_store.selected_cities(saved or {}),
+        city_options=sorted({row["city"] for row in read_catalog() if row.get("city")}),
         ege_subjects=EGE_SUBJECTS,
     )
 

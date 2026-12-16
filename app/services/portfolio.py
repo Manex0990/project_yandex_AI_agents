@@ -42,6 +42,16 @@ OLYMPIAD_REQUIRED = {"name", "result"}
 OLYMPIAD_OPTIONAL = {"profile", "status", "year", "grade", "exam_to_confirm"}
 
 
+def selected_cities(profile):
+    """Города в порядке выбора, с поддержкой старого поля city."""
+    values = profile.get("cities") or [profile.get("city")]
+    cities = {}
+    for value in values:
+        if isinstance(value, str) and (name := " ".join(value.split())):
+            cities.setdefault(name.casefold().replace("ё", "е"), name)
+    return list(cities.values())
+
+
 def validate_portfolio(data):
     """Возвращает список нарушений схемы портфеля; пустой список — данные валидны."""
     errors = []

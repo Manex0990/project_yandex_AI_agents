@@ -363,6 +363,28 @@ def test_portfolio_page_has_confirmation_buttons(client):
     assert 'id="portfolio-data"' in html
 
 
+def test_portfolio_switches_from_first_edit_to_overview(client, isolated_memory):
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="portfolio-editor" data-mode="edit"' in html
+    assert 'id="edit-portfolio-btn"' not in html
+    profile = _valid_portfolio()
+    profile["direction"] = "Прикладная информатика"
+    profile["cities"] = ["Москва", "Казань"]
+    profile["city"] = "Москва"
+    profile["olympiads"] = [{"name": "Олимпиада по физике", "result": "Призёр"}]
+    response = client.post("/portfolio", json={"portfolio": profile, "confirmed": True})
+    assert response.status_code == 200
+    html = client.get("/portfolio").get_data(as_text=True)
+    assert 'id="portfolio-editor" data-mode="view"' in html
+    assert 'id="edit-portfolio-btn"' in html and 'id="cancel-portfolio-btn"' in html
+    assert html.count('class="portfolio-title"') == 4
+    assert "<dd>Прикладная информатика</dd>" in html
+    assert "<dd>Москва, Казань</dd>" in html
+    assert html.count('class="city-choice"') == 2
+    assert "<span>Олимпиада по физике</span>" in html
+    assert "Заполните профиль" not in html
+
+
 def test_chat_page_has_clear_dialog_button(client):
     """W1.4 (UI): на странице чата — кнопка очистки диалога."""
     html = client.get("/chat").get_data(as_text=True)

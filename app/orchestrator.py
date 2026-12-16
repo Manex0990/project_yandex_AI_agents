@@ -7,11 +7,13 @@ import queue
 import re
 import sys
 import threading
+from itertools import zip_longest
 from pathlib import Path
 
 from app import config
 from app.providers import yandex
 from app.services import sanitizer, scanner
+from app.services.portfolio import selected_cities
 
 AGENT_NAMES = {"searcher.md": "Подборщик", "layer.md": "Юрист"}
 
@@ -480,35 +482,10 @@ def _tuition_citations(programs, reply):
                 break
 
 
-def _tool_data_block(portfolio_text):
-    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика и найденные программы.
-
-    find_programs вызывается до цикла (ТЗ 3-1); найденные программы идут
-    в ЧАНКИ КОРПУСА Юриста. calc_score и rank_chances вызываются в маршрутах
-    намерений (admission_routes, ТЗ 3-6).
-
-    Предметный фильтр учитывает только записи каталога с подтверждёнными
-    наборами ЕГЭ (D-26); если для города/направления таких записей нет —
-    фильтр снимается с пометкой (D-38), наборы предметов проверит Юрист
-    по чанкам корпуса. Полная пустота при фильтрах — факт о фильтрах
-    в ДАННЫХ, чтобы Подборщик объяснил пользователю причину.
-    """
-    filters = _portfolio_filters(portfolio_text)
-    try:
-        portfolio = json.loads(portfolio_text)
-    except json.JSONDecodeError:
-        portfolio = {}
-    if not isinstance(portfolio, dict):
-        portfolio = {}
-    if portfolio.get("funding") == "paid":
-        filters["budget"] = False
-    maximum = portfolio.get("max_tuition")
-    if maximum:
-        filters.update(budget=False, limit=100)
+def _chat_city_search(filters, maximum, notes):
+    """Фильтры и следующие страницы одного города относятся к одному вызову."""
     answer = _find_programs(**filters)
     programs = answer.get("programs", []) if isinstance(answer, dict) else []
-    notes = []
-    ranks = {}
     if isinstance(answer, dict) and filters and answer.get("total") == 0:
         if filters.get("subjects"):
             retry = {key: value for key, value in filters.items() if key != "subjects"}
@@ -542,6 +519,56 @@ def _tool_data_block(portfolio_text):
             "programs": [{key: row.get(key) for key in fields} for row in programs],
             "total": len(programs),
         }
+    return answer, programs
+
+
+def _tool_data_block(portfolio_text):
+    """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика и найденные программы.
+
+    find_programs вызывается до цикла (ТЗ 3-1); найденные программы идут
+    в ЧАНКИ КОРПУСА Юриста. calc_score и rank_chances вызываются в маршрутах
+    намерений (admission_routes, ТЗ 3-6).
+
+    Предметный фильтр учитывает только записи каталога с подтверждёнными
+    наборами ЕГЭ (D-26); если для города/направления таких записей нет —
+    фильтр снимается с пометкой (D-38), наборы предметов проверит Юрист
+    по чанкам корпуса. Полная пустота при фильтрах — факт о фильтрах
+    в ДАННЫХ, чтобы Подборщик объяснил пользователю причину.
+    """
+    filters = _portfolio_filters(portfolio_text)
+    try:
+        portfolio = json.loads(portfolio_text)
+    except json.JSONDecodeError:
+        portfolio = {}
+    if not isinstance(portfolio, dict):
+        portfolio = {}
+    if portfolio.get("funding") == "paid":
+        filters["budget"] = False
+    maximum = portfolio.get("max_tuition")
+    if maximum:
+        filters.update(budget=False, limit=100)
+    notes = []
+    ranks = {}
+    cities = selected_cities(portfolio)
+    if len(cities) > 1:
+        groups = []
+        for city in cities:
+            answer, group = _chat_city_search({**filters, "city": city}, maximum, notes)
+            if not isinstance(answer, dict) or "__error__" in answer:
+                notes.append(f"поиск в городе «{city}» недоступен")
+            groups.append(group)
+        # Берём по варианту из каждого города, чтобы один вуз не занял весь ответ.
+        combined = [
+            row for batch in zip_longest(*groups) for row in batch if row is not None
+        ]
+        programs = combined[: max(20, len(cities))]
+        if len(programs) < len(combined):
+            notes.append(f"переданы первые {len(programs)} вариантов по городам")
+        answer = {"programs": programs, "total": len(programs)}
+    else:
+        if cities:
+            filters["city"] = cities[0]
+        answer, programs = _chat_city_search(filters, maximum, notes)
     block = f"find_programs → {answer}"
     if notes:
         block += "\n\nКомментарий оркестратора: " + "; ".join(notes) + "."
@@ -853,10 +880,13 @@ def _chat_plan(context):
 def _chat_filters(profile, plan):
     """Уточнения из переписки действуют только на текущий подбор."""
     filters = dict(profile)
-    for key in ("city", "direction"):
-        value = plan.get(key)
-        if isinstance(value, str) and value.strip():
-            filters[key] = value.strip()
+    if isinstance(plan.get("cities"), list) or isinstance(plan.get("city"), str):
+        cities = selected_cities(plan)
+        if cities:
+            filters.update(cities=cities, city=cities[0])
+    direction = plan.get("direction")
+    if isinstance(direction, str) and direction.strip():
+        filters["direction"] = direction.strip()
     scores = plan.get("ege_scores")
     if isinstance(scores, dict) and scores:
         if not all(
@@ -1376,6 +1406,7 @@ def _admission_option(
     return {
         "program": program.get("program") or program.get("direction"),
         "university": university or program.get("university"),
+        "city": program.get("city"),
         "competition": competition,
         "campaign": profile.get("campaign", ""),
         "conditions": conditions,
@@ -1527,7 +1558,7 @@ def admission_routes(intent, profile, universities=None):
         """
         calls.append("find_programs")
         subjects = (list(ege_scores) or None) if with_subjects else None
-        cities = profile.get("cities") or [profile.get("city")]
+        cities = selected_cities(profile) or [None]
         directions = profile.get("directions") or [profile.get("direction")]
         budget_by_funding = {"budget": True, "paid": False}
 

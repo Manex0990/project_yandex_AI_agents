@@ -3,7 +3,7 @@
     <div class="program-top">
         <div>
             <div class="program-meta-line">
-                <span class="card-index">{{ "%02d"|format(index) }}</span>
+                <span class="card-index">{{ "%02d"|format(index) }}{% if program.city %} · {{ program.city }}{% endif %}</span>
                 <span class="university-name">{{ program.university or 'Данных нет' }}</span>
             </div>
             {% if program.name %}<h2>{{ program.name }}</h2>{% endif %}

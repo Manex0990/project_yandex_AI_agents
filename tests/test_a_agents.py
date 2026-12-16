@@ -1359,3 +1359,37 @@ def test_card_tariffs_exclude_wrong_groups_and_keep_archive():
         latest_tuition=None,
     )
     assert orchestrator._card_cost(named, [fee], 2026) is None
+
+
+def test_multi_city_search_for_chat_and_cards(monkeypatch):
+    calls = []
+
+    def search(**kwargs):
+        city = kwargs["city"]
+        calls.append(city)
+        return {
+            "programs": [
+                {
+                    "city": city,
+                    "direction": "Физика",
+                    "university": city,
+                    "source": "doc",
+                }
+            ],
+            "total": 1,
+        }
+
+    monkeypatch.setattr(orchestrator, "_find_programs", search)
+    monkeypatch.setattr(
+        orchestrator, "_calc_score_batch", lambda jobs: [{} for _ in jobs]
+    )
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", lambda *args: ({}, 0))
+    profile = {"cities": ["Москва", " Казань ", "москва", ""], "city": "Томск"}
+    _, programs, _ = orchestrator._tool_data_block(json.dumps(profile))
+    assert [row["city"] for row in programs] == ["Москва", "Казань"]
+    cards = orchestrator.admission_routes("full_match", profile)["options"]
+    assert [row["city"] for row in cards] == ["Москва", "Казань"]
+    assert calls == ["Москва", "Казань"] * 2
+    assert orchestrator._chat_filters(profile, {"city": "Омск"})["cities"] == ["Омск"]
+    assert profile["city"] == "Томск"
+    assert orchestrator._chat_filters({}, {"cities": ["Уфа", "Пермь"]})["city"] == "Уфа"

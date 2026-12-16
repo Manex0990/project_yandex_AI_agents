@@ -150,10 +150,6 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.className = "btn btn-sm btn-pill-outline remove-row";
         btn.setAttribute("aria-label", label);
         btn.textContent = "−";
-        btn.addEventListener("click", () => {
-            const row = btn.closest(".form-row");
-            if (row) row.remove();
-        });
         return btn;
     }
 
@@ -224,6 +220,33 @@ document.addEventListener("DOMContentLoaded", () => {
         return row;
     }
 
+    function addCities() {
+        const input = document.getElementById("portfolio-city");
+        const selected = document.getElementById("selected-cities");
+        const key = name => name.toLowerCase().replaceAll("ё", "е");
+        const names = new Set(Array.from(selected.children, item => key(item.dataset.city)));
+        const catalog = Array.from(input.list.options, option => option.value);
+        for (const part of input.value.split(/[,;]/)) {
+            const name = part.trim().replace(/\s+/g, " ");
+            if (!name || names.has(key(name))) continue;
+            const city = catalog.find(option => key(option) === key(name)) || name;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "city-choice";
+            button.dataset.city = city;
+            button.setAttribute("aria-label", "Убрать город " + city);
+            button.textContent = city;
+            const remove = document.createElement("span");
+            remove.setAttribute("aria-hidden", "true");
+            remove.textContent = "×";
+            button.append(remove);
+            selected.append(button);
+            names.add(key(city));
+        }
+        input.value = "";
+        return Array.from(selected.children, item => item.dataset.city);
+    }
+
     function collectPortfolio() {
         const base = portfolioPayload();
         const ege = {};
@@ -249,9 +272,10 @@ document.addEventListener("DOMContentLoaded", () => {
             const resultEl = row.querySelector(".olympiad-result");
             const name = (nameEl ? nameEl.value : "").trim();
             const result = (resultEl ? resultEl.value : "").trim();
-            if (name && result) olympiads.push({ name, result });
+            const saved = base.olympiads?.[row.dataset.originalIndex];
+            if (name && result) olympiads.push({ ...saved, name, result });
         });
-        const cityEl = document.getElementById("portfolio-city");
+        const cities = addCities();
         const directionEl = document.getElementById("portfolio-direction");
         const budgetEl = document.getElementById("portfolio-budget");
         return {
@@ -259,39 +283,57 @@ document.addEventListener("DOMContentLoaded", () => {
             ege_scores: ege,
             individual_achievements: achievements,
             olympiads,
-            city: (cityEl ? cityEl.value : "").trim(),
+            cities,
+            city: cities[0] || "",
             direction: (directionEl ? directionEl.value : "").trim(),
             budget: budgetEl ? budgetEl.value !== "both" : true,
         };
     }
 
-    const addEgeRowBtn = document.getElementById("add-ege-row");
-    if (addEgeRowBtn) {
-        addEgeRowBtn.addEventListener("click", () => {
-            const rows = document.getElementById("ege-rows");
-            if (rows) rows.appendChild(makeEgeRow());
+    const portfolioEditor = document.getElementById("portfolio-editor");
+    if (portfolioEditor) {
+        const fields = document.getElementById("portfolio-fields");
+        const edit = document.getElementById("edit-portfolio-btn");
+        const cancel = document.getElementById("cancel-portfolio-btn");
+        const initial = fields.cloneNode(true);
+        edit?.addEventListener("click", () => {
+            portfolioEditor.dataset.mode = "edit";
+            fields.querySelector("select, input")?.focus({ preventScroll: true });
+        });
+        cancel?.addEventListener("click", () => {
+            fields.replaceChildren(...initial.cloneNode(true).children);
+            portfolioEditor.dataset.mode = "view";
+            portfolioStatus.hidden = true;
+            edit.focus({ preventScroll: true });
+        });
+        const rows = new Map([
+            ["add-ege-row", ["ege-rows", makeEgeRow]],
+            ["add-olympiad-row", ["olympiad-rows", makeOlympiadRow]],
+            ["add-achievement-row", ["achievement-rows", makeAchievementRow]],
+        ]);
+        fields.addEventListener("keydown", event => {
+            if (event.target.id === "portfolio-city" && event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                addCities();
+            }
+        });
+        fields.addEventListener("click", (event) => {
+            const button = event.target.closest("button");
+            if (!button) return;
+            if (button.id === "add-city" || button.classList.contains("city-choice")) {
+                if (button.id === "add-city") addCities();
+                else button.remove();
+                document.getElementById("portfolio-city").focus();
+            } else if (button.classList.contains("remove-row")) {
+                button.closest(".form-row")?.remove();
+            } else if (rows.has(button.id)) {
+                const [container, create] = rows.get(button.id);
+                const row = create();
+                document.getElementById(container).appendChild(row);
+                row.querySelector("input, select").focus();
+            }
         });
     }
-    const addOlympiadRowBtn = document.getElementById("add-olympiad-row");
-    if (addOlympiadRowBtn) {
-        addOlympiadRowBtn.addEventListener("click", () => {
-            const rows = document.getElementById("olympiad-rows");
-            if (rows) rows.appendChild(makeOlympiadRow());
-        });
-    }
-    const addAchievementRowBtn = document.getElementById("add-achievement-row");
-    if (addAchievementRowBtn) {
-        addAchievementRowBtn.addEventListener("click", () => {
-            const rows = document.getElementById("achievement-rows");
-            if (rows) rows.appendChild(makeAchievementRow());
-        });
-    }
-    document.querySelectorAll(".remove-row").forEach((btn) => {
-        btn.addEventListener("click", () => {
-            const row = btn.closest(".form-row");
-            if (row) row.remove();
-        });
-    });
 
     if (savePortfolioBtn) {
         savePortfolioBtn.addEventListener("click", async () => {
@@ -322,7 +364,7 @@ document.addEventListener("DOMContentLoaded", () => {
             );
             if (result.status === 0) return;
             if (result.ok) {
-                setPortfolioStatus("Портфель удалён.");
+                window.location.reload();
             } else {
                 setPortfolioStatus(
                     result.data.error || `Не удалось удалить (${result.status}).`,

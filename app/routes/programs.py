@@ -86,6 +86,7 @@ def _option_to_card(option):
     return {
         "university": university,
         "name": option.get("program"),
+        "city": option.get("city"),
         "category": _RANKING_CATEGORIES.get(ranking),
         "chance": ranking,
         "cost": cost.get("rub"),
