@@ -1445,3 +1445,48 @@ def test_personal_selection_empty_profile(monkeypatch):
         orchestrator, "run_cycle_stream", lambda *a, **k: pytest.fail("лишний подбор")
     )
     assert "ЕГЭ" in list(orchestrator.chat_events("Подбери мне вуз", []))[-1]["reply"]
+
+
+def test_mpei_best_subjects_for_score_and_rank(monkeypatch):
+    from app import mcp_server as mcp
+
+    program = next(
+        p
+        for p in mcp.read_catalog()
+        if "МЭИ" in p["university"]
+        and p["direction"] == "Информатика и вычислительная техника"
+    )
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kw: {"programs": [program]}
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_mcp_calls",
+        lambda items: [getattr(mcp, tool)(**args) for tool, args in items],
+    )
+    base = {"Математика (профиль)": 76, "Русский язык": 80, "Информатика": 90}
+    for scores in [base, {**base, "Физика": 70}]:
+        profile = {"ege_scores": scores, "budget": True}
+        card = orchestrator.admission_routes("full_match", profile)["options"][0]
+        assert card["score"]["subjects"] == base
+        assert card["score"]["total"] == 246
+        assert card["ranking"]["category"] == "надёжные"
+        assert card["ranking"]["delta"] == 0.5
+    better = orchestrator._program_scores(
+        program, {**base, "Физика": 95}, 2026, "budget"
+    )
+    assert sum(better.values()) == 251 and "Информатика" not in better
+    assert not orchestrator._program_scores(program, {"Физика": 95}, 2026, "budget")
+
+
+def test_no_exams_skip_calculation(monkeypatch):
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kw: FAKE_ADMISSION_PROGRAMS
+    )
+    monkeypatch.setattr(
+        orchestrator, "_mcp_calls", lambda *_: pytest.fail("нет баллов")
+    )
+    result = orchestrator.admission_routes("full_match", {})
+    assert result["options"][0]["score"]["total"] is None
+    assert "calc_score" not in result["calls"]
+    assert "rank_chances" not in result["calls"]

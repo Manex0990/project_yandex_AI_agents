@@ -187,11 +187,63 @@ def _calc_score(university, ege_scores, achievements=None, year=2026, funding="b
     return _calc_score_batch([job])[0]
 
 
+def _program_scores(program, scores, campaign, funding):
+    """Лучший полный набор конкретного конкурса без лишних предметов."""
+    from app.mcp_server import (
+        competition_matches,
+        ege_subject_key,
+        entrance_rules_index,
+        normalize,
+    )
+
+    if not scores:
+        return {}
+    by_key = {ege_subject_key(name): name for name in scores}
+    key = (program.get("university"), normalize(program.get("direction") or ""))
+    rules = [
+        rule
+        for rule in entrance_rules_index().get(key, ())
+        if rule["campaign"] == campaign
+        and competition_matches(rule, funding)
+        and (
+            not program.get("program_code")
+            or rule["program_code"] == program["program_code"]
+        )
+    ]
+    if program.get("program"):
+        named = [
+            rule
+            for rule in rules
+            if normalize(rule.get("program") or "") == normalize(program["program"])
+        ]
+        rules = named or [rule for rule in rules if not rule.get("program")]
+    options = [opt for rule in rules for opt in rule["subject_sets"]]
+    if not options and program.get("ege_subjects_year") in (None, campaign):
+        options = [
+            {"subjects": group} for group in program.get("ege_subject_options") or []
+        ]
+    if not options:
+        return scores if len(scores) <= 3 else {}
+
+    matches = []
+    for option in options:
+        minimums = option.get("minimums") or {}
+        selected = {}
+        for subject in option["subjects"]:
+            name = by_key.get(ege_subject_key(subject))
+            if name is None or scores[name] < (minimums.get(subject) or 0):
+                break
+            selected[name] = scores[name]
+        else:
+            matches.append(selected)
+    return max(matches, key=lambda group: sum(group.values()), default={})
+
+
 def _applicant_score(ege_scores, score_basis):
     """Показатель абитуриента под шкалу программы (DATASETS §4).
 
     entrance_exam_sum — сумма баллов (пилот СПбГУ); ege_per_subject —
-    средний балл по сданным предметам: групповой средний сравнивается со
+    средний балл по выбранным предметам: групповой средний сравнивается со
     средним абитуриента, прямое сравнение группы с суммой запрещено.
     """
     values = list(ege_scores.values())
@@ -203,7 +255,7 @@ def _applicant_score(ege_scores, score_basis):
 
 
 def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
-    """Категории шансов серией MCP (rank_chances, B2.4): вызов на шкалу.
+    """Категории шансов серией MCP (rank_chances, B2.4): вызов на шкалу и балл.
 
     programs — записи каталога (со score_basis); сопоставимость шкалы,
     группы и финансирования подтверждает вызывающая сторона
@@ -212,16 +264,17 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
     источник и год. Возвращает (словарь по ключу вуз+программа+направление,
     число вызовов MCP); сбой даёт reason, а не исключение.
     """
-    by_basis = {}
+    groups = {}
     for program in programs:
         basis = program.get("score_basis")
-        if basis in ("ege_per_subject", "entrance_exam_sum"):
-            by_basis.setdefault(basis, []).append(program)
-    items = []
-    for basis, group in by_basis.items():
-        score = _applicant_score(ege_scores, basis)
-        if score is None:
+        if basis not in ("ege_per_subject", "entrance_exam_sum"):
             continue
+        selected = _program_scores(program, ege_scores, campaign, funding)
+        score = _applicant_score(selected, basis)
+        if score is not None:
+            groups.setdefault((basis, score), []).append(program)
+    items = []
+    for (basis, score), group in groups.items():
         candidates = [
             {
                 "university": program.get("university"),
@@ -1716,14 +1769,15 @@ def admission_routes(intent, profile, universities=None):
         jobs = [
             {
                 "university": program.get("university"),
-                "ege_scores": ege_scores,
+                "ege_scores": _program_scores(program, ege_scores, campaign, "budget"),
                 "achievements": achievements,
                 "funding": "budget",
             }
             for program in kept
         ]
-        scores = list(_calc_score_batch(jobs))
-        calls.extend(["calc_score"] * len(kept))
+        ready = [job for job in jobs if job["ege_scores"]]
+        scores = iter(_calc_score_batch(ready)) if ready else iter(())
+        calls.extend(["calc_score"] * len(ready))
         ranks, rank_calls = _rank_chances_batch(
             kept,
             ege_scores,
@@ -1731,7 +1785,11 @@ def admission_routes(intent, profile, universities=None):
             "budget",
         )
         calls.extend(["rank_chances"] * rank_calls)
-        for program, score in zip(kept, scores):
+        for program, job in zip(kept, jobs):
+            selected = job["ege_scores"]
+            score = next(scores) if selected else _unknown_score(
+                job, "нет полного набора баллов ЕГЭ"
+            )
             key = (
                 program.get("university"),
                 program.get("program"),
@@ -1774,10 +1832,14 @@ def admission_routes(intent, profile, universities=None):
                     "общий",
                     profile,
                     state,
-                    prefix + "расчёт по баллам ЕГЭ и ИД; условия проверит Юрист",
+                    prefix + (
+                        "Предметы расчёта — " + ", ".join(selected)
+                        if selected else "Нет полного набора баллов ЕГЭ для расчёта"
+                    ),
                     sources + citations,
                     score={
                         "total": score.get("total_score"),
+                        "subjects": selected,
                         "breakdown": score.get("breakdown"),
                     },
                     ranking=ranking,
