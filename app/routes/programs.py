@@ -113,15 +113,30 @@ def _sort_cards(cards):
 
 
 def _bvi_notes(profile):
-    """Справка по конкретной олимпиаде. Не подтверждает право по названию."""
-    from app.mcp_server import olympiad_key, read_olympiads
+    """Проверяем название и вид диплома. Прочие условия требуют сверки."""
+    from app.mcp_server import (
+        condition_diploma,
+        normalize,
+        olympiad_key,
+        read_olympiads,
+    )
 
-    names = {
-        olympiad_key(item["name"]).strip('"')
-        for item in profile.get("olympiads") or []
-        if isinstance(item, dict) and item.get("name")
+    results = {
+        "победитель": "winner",
+        "призер": "prize",
+        "winner": "winner",
+        "prize": "prize",
     }
-    if not names:
+    diplomas = set()
+    for item in profile.get("olympiads") or []:
+        if not isinstance(item, dict):
+            continue
+        result = results.get(normalize(item.get("result") or ""))
+        name = olympiad_key(item.get("name") or "").replace("„", '"').replace("“", '"')
+        name = re.sub(r"^олимпиада(?: школьников)?\s+", "", name).strip('" ')
+        if result and name:
+            diplomas.add((name, result))
+    if not diplomas:
         return {}
     year = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
     campaign = int(year[0]) if year else 2026
@@ -130,7 +145,10 @@ def _bvi_notes(profile):
         if row["campaign"] != campaign or row["right"] != "БВИ":
             continue
         condition = olympiad_key(row["condition"])
-        if not any(f'"{name}"' in condition for name in names if name):
+        allowed = condition_diploma(condition)
+        if not any(
+            allowed[result] and f'"{name}"' in condition for name, result in diplomas
+        ):
             continue
         key = (row["university"], row["program"])
         links = [

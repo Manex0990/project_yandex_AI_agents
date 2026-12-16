@@ -845,7 +845,14 @@ def test_bvi_note_does_not_change_general_chance(monkeypatch):
     assert card["chance"] == "амбициозные"
     assert "75 баллов" in card["bvi_notes"][0]["text"]
     assert any(url.endswith("#page=87") for url in card["bvi_notes"][0]["links"])
-    assert not programs._bvi_notes({"olympiads": [{"name": "Шаг"}]})
+    for name in ("Олимпиада школьников «Шаг в будущее»", '"Шаг в будущее"'):
+        diploma = {"name": name, "result": "Призёр"}
+        assert programs._bvi_notes({"olympiads": [diploma]}) == programs._bvi_notes(
+            profile
+        )
+    for name, result in [("Шаг", "Призёр"), ("Шаг в будущее", "Участник")]:
+        other = {"olympiads": [{"name": name, "result": result}]}
+        assert programs._selection(other)["programs"][0]["category"] == "ambitious"
     assert not programs._bvi_notes({**profile, "campaign": 2025})
     assert not programs._selection({})["programs"][0]["bvi_notes"]
 
