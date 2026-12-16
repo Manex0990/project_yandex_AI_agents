@@ -146,7 +146,9 @@ def _mcp_calls(items):
     return asyncio.run(call())
 
 
-def _find_programs(subjects=None, budget=None, city=None, direction=None, limit=None):
+def _find_programs(
+    subjects=None, budget=None, city=None, direction=None, limit=None, campaign=2026
+):
     """Инструмент find_programs: подбор программ по фильтрам (B2.2, stdio).
 
     Реализация — MCP-сервер Александра (app/mcp_server.py): портфельный
@@ -162,6 +164,8 @@ def _find_programs(subjects=None, budget=None, city=None, direction=None, limit=
             "funding": funding,
             "direction": direction,
         }
+        if campaign != 2026:
+            arguments["campaign"] = campaign
         if limit is not None:
             arguments["limit"] = limit
         return _mcp_call("find_programs", arguments)
@@ -418,6 +422,64 @@ def _portfolio_filters(portfolio_text):
     return filters
 
 
+def _tuition_options(answer, filters, maximum, notes):
+    """Фильтр по актуальному тарифу применяется и к следующим страницам MCP."""
+    rows = list(answer.get("programs", []))
+    if answer.get("total", 0) > len(rows):
+        pages = [
+            (
+                "find_programs",
+                {
+                    "funding": "paid",
+                    "city": filters.get("city"),
+                    "direction": filters.get("direction"),
+                    "ege_subjects": filters.get("subjects"),
+                    "limit": 100,
+                    "offset": offset,
+                },
+            )
+            for offset in range(100, answer["total"], 100)
+        ]
+        for page in _mcp_calls(pages):
+            if "__error__" in page:
+                notes.append("часть каталога недоступна, поиск неполный")
+                break
+            rows.extend(page["programs"])
+    matches = [
+        row
+        for row in rows
+        if (cost := _latest_cost(row))
+        and cost["basis"] == "current"
+        and cost["rub"] <= maximum
+    ]
+    if len(matches) > 20:
+        notes.append("для ответа переданы первые 20 совпадений")
+    return matches[:20]
+
+
+def _tuition_citations(programs, reply):
+    from app.mcp_server import fee_records
+
+    for program in programs:
+        name = program.get("program")
+        cost = program.get("latest_tuition") or {}
+        if not name or name.casefold() not in reply.casefold():
+            continue
+        university = program["university"]
+        for fee in fee_records(university, program.get("program_code"), name):
+            source = fee["source"]
+            if (
+                fee["year"] == cost.get("year")
+                and fee["amount_rub_per_year"] == cost.get("amount_rub_per_year")
+                and source.get("page")
+            ):
+                yield (
+                    f"{university} → {source['url'].split('/')[-1]} → "
+                    f"стр. {source['page']}: {source['quote']}"
+                )
+                break
+
+
 def _tool_data_block(portfolio_text):
     """Блок «ОТВЕТЫ ИНСТРУМЕНТОВ» для ДАННЫХ Подборщика и найденные программы.
 
@@ -432,6 +494,17 @@ def _tool_data_block(portfolio_text):
     в ДАННЫХ, чтобы Подборщик объяснил пользователю причину.
     """
     filters = _portfolio_filters(portfolio_text)
+    try:
+        portfolio = json.loads(portfolio_text)
+    except json.JSONDecodeError:
+        portfolio = {}
+    if not isinstance(portfolio, dict):
+        portfolio = {}
+    if portfolio.get("funding") == "paid":
+        filters["budget"] = False
+    maximum = portfolio.get("max_tuition")
+    if maximum:
+        filters.update(budget=False, limit=100)
     answer = _find_programs(**filters)
     programs = answer.get("programs", []) if isinstance(answer, dict) else []
     notes = []
@@ -439,6 +512,7 @@ def _tool_data_block(portfolio_text):
     if isinstance(answer, dict) and filters and answer.get("total") == 0:
         if filters.get("subjects"):
             retry = {key: value for key, value in filters.items() if key != "subjects"}
+            filters = retry
             answer = _find_programs(**retry)
             programs = answer.get("programs", []) if isinstance(answer, dict) else []
             notes.append(
@@ -454,18 +528,28 @@ def _tool_data_block(portfolio_text):
                 "Город в каталоге пишется целиком (например, «Санкт-Петербург», "
                 "«Москва»), направление — часть названия направления."
             )
+    if maximum and isinstance(answer, dict) and "__error__" not in answer:
+        programs = _tuition_options(answer, filters, maximum, notes)
+        fields = (
+            "university",
+            "program",
+            "direction",
+            "city",
+            "program_code",
+            "latest_tuition",
+        )
+        answer = {
+            "programs": [{key: row.get(key) for key in fields} for row in programs],
+            "total": len(programs),
+        }
     block = f"find_programs → {answer}"
     if notes:
         block += "\n\nКомментарий оркестратора: " + "; ".join(notes) + "."
-    try:
-        portfolio = json.loads(portfolio_text)
-    except json.JSONDecodeError:
-        portfolio = {}
-    ege_scores = portfolio.get("ege_scores") if isinstance(portfolio, dict) else None
+    ege_scores = portfolio.get("ege_scores")
     if isinstance(answer, dict) and programs:
         if isinstance(ege_scores, dict) and ege_scores:
             campaign = 2026
-            campaign_match = re.search(r"20\d{2}", portfolio_text)
+            campaign_match = re.search(r"20\d{2}", str(portfolio.get("campaign")))
             if campaign_match:
                 campaign = int(campaign_match.group(0))
             funding = "paid" if portfolio.get("budget") is False else "budget"
@@ -509,21 +593,17 @@ def _write_exchange(kind, round_no, body):
     target = KIND_SECTION[kind]
     match = re.search(re.escape(target), text, re.IGNORECASE)
     if match:
-        text = target + text[match.end():]
+        text = target + text[match.end() :]
     if kind == "programs" and "## СПИСОК" not in text and "## ОТВЕТ" in text:
         # справочный вопрос (D-48): модель отвечает текстом без списка —
         # СПИСОК обязателен контрактом, плейсхолдер вместо выдуманной строки
-        text = (
-            "## СПИСОК\nСправочный вопрос: ответ в секции «ОТВЕТ» ниже\n\n"
-            + text
-        )
+        text = "## СПИСОК\nСправочный вопрос: ответ в секции «ОТВЕТ» ниже\n\n" + text
     if kind == "remarks" and not re.search(r"##\s*ЗАМЕЧАНИЯ", text, re.IGNORECASE):
         # свободный текст Юриста вне формата замечаний: сохраняем дословно
         # с честной пометкой, а не превращаем в выдуманные претензии
         text = (
             "## ЗАМЕЧАНИЯ\nЮрист вернул ответ вне формата замечаний — "
-            "проверка не завершена, данных нет по условиям вне чанков.\n\n"
-            + text
+            "проверка не завершена, данных нет по условиям вне чанков.\n\n" + text
         )
     text = f"kind: {kind}\nround: {round_no}\n\n{text}\n"
     errors = validate_exchange(text)
@@ -580,19 +660,15 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
         }
     tool_block, found_programs, ranks = _tool_data_block(portfolio_text)
     campaign_year = 2026
-    declared = re.search(r"20\d{2}", portfolio_text)
+    declared = re.search(r"\b20\d{2}\b", portfolio_text)
     if declared:
         campaign_year = int(declared.group(0))
     corpus_block = _corpus_block(found_programs, campaign_year)
     stop_reason = "max_rounds"
     rounds_used = 0
+    remarks_text = ""
     for round_no in range(1, config.MAX_ROUNDS + 1):
         rounds_used = round_no
-        remarks_text = ""
-        if round_no > 1:
-            remarks_path = EXCHANGE / "remarks.md"
-            if remarks_path.exists():
-                remarks_text = remarks_path.read_text(encoding="utf-8")
 
         if steps["searcher.md"] >= config.MAX_STEPS:
             stop_reason = "max_steps"
@@ -600,9 +676,9 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
         remarks_block = remarks_text.strip() or "это первый раунд"
         searcher_data = (
             f"Текущий раунд: {round_no}\n\n"
-            f"ЗАПРОС АБИТУРИЕНТА:\n{request_text.strip()}\n\n"
+            f"ЗАПРОС АБИТУРИЕНТА:\n{sanitizer.sanitize(request_text.strip())}\n\n"
             f"ПОРТФЕЛЬ:\n{portfolio_text.strip() or 'не передан'}\n\n"
-            f"ОТВЕТЫ ИНСТРУМЕНТОВ:\n{tool_block}\n\n"
+            f"ОТВЕТЫ ИНСТРУМЕНТОВ:\n{sanitizer.sanitize(tool_block)}\n\n"
             f"ЗАМЕЧАНИЯ ЮРИСТА (прошлый раунд):\n{remarks_block}\n"
         )
         answer, tokens = _ask_role(
@@ -680,6 +756,8 @@ def _run_cycle(request_text, portfolio_text="", portfolio=None, emit=None):
 
     remarks = CITATION_RE.findall(remarks_text) if remarks_text else []
     citations = [line.split(": ", 1)[0] for line in remarks]
+    if portfolio and portfolio.get("max_tuition"):
+        citations.extend(_tuition_citations(found_programs, programs_text))
     return {
         "rounds_used": rounds_used,
         "stop_reason": stop_reason,
@@ -702,7 +780,7 @@ def _also_considered_rows(programs_text, ranks, limit=4):
     for (university, program, direction), entry in ranks.items():
         score = entry.get("average_score")
         name = program or direction or ""
-        if isinstance(score, (int, float)) and name:
+        if isinstance(score, int | float) and name:
             scored.append((score, name, university, entry))
     if len(scored) < 2:
         return None
@@ -759,6 +837,419 @@ def run_cycle_stream(request_text, portfolio_text="", portfolio=None):
         if event is None:
             return
         yield event
+
+
+def _chat_plan(context):
+    """Подборщик выбирает только одно из доступных действий, без доступа к профилю."""
+    answer, _ = _ask("chat.md", "ВЫБОР\n" + context)
+    text = re.sub(r"<think>.*?</think>", "", answer, flags=re.DOTALL)
+    try:
+        plan = json.loads(_strip_fences(text))
+    except json.JSONDecodeError:
+        return {}
+    return plan if isinstance(plan, dict) else {}
+
+
+def _chat_filters(profile, plan):
+    """Уточнения из переписки действуют только на текущий подбор."""
+    filters = dict(profile)
+    for key in ("city", "direction"):
+        value = plan.get(key)
+        if isinstance(value, str) and value.strip():
+            filters[key] = value.strip()
+    scores = plan.get("ege_scores")
+    if isinstance(scores, dict) and scores:
+        if not all(
+            type(score) is int and 0 <= score <= 100 for score in scores.values()
+        ):
+            raise ValueError("Баллы ЕГЭ должны быть целыми числами от 0 до 100.")
+        filters["ege_scores"] = scores
+    funding = plan.get("funding")
+    if funding in ("budget", "paid"):
+        filters["funding"] = funding
+        filters["budget"] = funding == "budget"
+    maximum = plan.get("max_tuition")
+    if maximum is not None:
+        if type(maximum) is not int or maximum <= 0:
+            raise ValueError("Уточните максимальную стоимость за год в рублях.")
+        filters.update(budget=False, max_tuition=maximum)
+    return filters
+
+
+def _achievement_chunks(search, question, code):
+    """Находим сам пункт и общий лимит по ссылкам каталога ИД."""
+    from app.mcp_server import read_achievement_scores
+
+    universities = search.lexical_index().mentioned_organizations(question)
+    years = set(re.findall(r"\b20\d{2}\b", question))
+    for rule in read_achievement_scores():
+        if rule["university"] not in universities:
+            continue
+        if years and str(rule["year"]) not in years:
+            continue
+        item = rule["achievements"].get(code)
+        if not item:
+            continue
+        for section, page in (
+            (item["section"], item["page"]),
+            (rule["cap_section"], rule["cap_page"]),
+        ):
+            number = section.split("п. ")[-1]
+            for chunk in search.chunks:
+                if (
+                    chunk["document"] == rule["document"]
+                    and chunk.get("section") == number
+                    and chunk["page_start"] <= page <= chunk["page_end"]
+                ):
+                    yield chunk
+
+
+OLYMPIAD_QUESTION = re.compile(r"олимпиад|всош|\bвош\b", re.IGNORECASE)
+OLYMPIAD_SECTIONS = ("7.4", "7.4.1", "7.5", "7.6")
+
+
+def _profile_mentioned(profile, text):
+    from app.mcp_server import normalize
+
+    word = normalize(profile).split()[0]
+    return word[: max(4, len(word) - 2)] in text
+
+
+def _name_in_text(name, text):
+    from app.mcp_server import normalize
+
+    words = re.findall(r"[а-яa-z]+", normalize(name))
+    if not words:
+        return False
+    tokens = re.findall(r"[а-яa-z]+", text)
+    if len(words) == 1:
+        return words[0] in tokens
+    for word in words:
+        stem = word[: max(4, len(word) - 2)] if len(word) > 4 else word
+        if not any(token.startswith(stem) for token in tokens):
+            return False
+    return True
+
+
+def _mentioned_universities(search, question):
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH, normalize
+
+    organizations = set(search.lexical_index().mentioned_organizations(question))
+    text = normalize(question)
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    chunk_names = {chunk["university"] for chunk in search.chunks}
+    for entry in aliases:
+        names = [entry["university"], entry["short"], *entry["aliases"]]
+        if any(name and _name_in_text(name, text) for name in names):
+            organization = entry.get("chunk") or entry["university"]
+            if organization in chunk_names:
+                organizations.add(organization)
+    return organizations
+
+
+def _olympiad_universities(organizations):
+    from app.mcp_server import UNIVERSITY_ALIASES_PATH, normalize
+
+    aliases = json.loads(UNIVERSITY_ALIASES_PATH.read_bytes())
+    matched = []
+    for organization in organizations:
+        name = normalize(organization)
+        entry = next(
+            (
+                entry
+                for entry in aliases
+                if name
+                in {
+                    normalize(entry["university"]),
+                    normalize(entry["short"]),
+                    *[normalize(alias) for alias in entry["aliases"]],
+                }
+            ),
+            None,
+        )
+        matched.append((organization, entry["university"] if entry else organization))
+    return matched
+
+
+def _olympiad_primary_source(row):
+    from app.mcp_server import normalize
+
+    sources = row.get("sources") or []
+    for source in sources:
+        if "Пункт" in (source.get("section") or "") and "олимпиад" in normalize(
+            source.get("quote") or ""
+        ):
+            return source
+    for source in sources:
+        if "Приложение 9" in (source.get("section") or ""):
+            return source
+    return sources[0] if sources else None
+
+
+def _olympiad_program_source(row):
+    sources = row.get("sources") or []
+    code = row.get("program_code") or ""
+    for source in sources:
+        section = source.get("section") or ""
+        quote = source.get("quote") or ""
+        if section.startswith(("Приложение 4.", "Приложение 9")) and (
+            code in section or code in quote
+        ):
+            return source
+    return None
+
+
+def _olympiad_chunks(search, question):
+    from app.mcp_server import normalize, read_olympiads
+
+    if not OLYMPIAD_QUESTION.search(question):
+        return []
+    organizations = _mentioned_universities(search, question)
+    if not organizations:
+        return []
+    matched = _olympiad_universities(organizations)
+    catalog_names = {university for _, university in matched}
+    rows = [
+        row
+        for row in read_olympiads()
+        if row["campaign"] == 2026 and row["university"] in catalog_names
+    ]
+    if not rows:
+        return []
+    text = normalize(question)
+    if re.search(r"всош|\bвош\b", text):
+        text += " всероссийская олимпиада школьников"
+    profiles = []
+    for row in rows:
+        for profile in re.findall(r"Профиль «([^»]+)»", row["condition"]):
+            if profile not in profiles and _profile_mentioned(profile, text):
+                profiles.append(profile)
+    if profiles:
+        rows = [
+            row
+            for row in rows
+            if any(
+                normalize(profile) in normalize(row["condition"])
+                for profile in profiles
+            )
+        ]
+    if re.search(r"всош|\bвош\b|всероссийск", text):
+        rows = [
+            row
+            for row in rows
+            if "всероссийской олимпиады школьников" in normalize(row["condition"])
+        ]
+    winner = re.search(r"побед|выигр|первое место", text)
+    prize = re.search(r"приз[её]р", text)
+    if winner or prize:
+        rows = [
+            row
+            for row in rows
+            if (not winner or "победител" in normalize(row["condition"]))
+            and (not prize or "призер" in normalize(row["condition"]))
+        ]
+    if not rows:
+        return []
+
+    documents = {}
+    for chunk in search.chunks:
+        if chunk["university"] in organizations:
+            documents.setdefault(chunk["university"], chunk["document"])
+    short = {
+        university: organization for organization, university in matched
+    }
+    chunks = []
+    for chunk in search.chunks:
+        if chunk["university"] not in organizations:
+            continue
+        if chunk.get("section") not in OLYMPIAD_SECTIONS:
+            continue
+        if len(chunk["text"].strip()) < 20:
+            continue
+        if (
+            chunk.get("section") == "7.4.1"
+            and "всероссийской олимпиады" not in normalize(chunk["text"])
+        ):
+            continue
+        chunks.append(chunk)
+
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["condition"], row["right"]), []).append(row)
+    ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), item[0][0]))
+    for (condition, right), group in ordered[:3]:
+        row = group[0]
+        source = _olympiad_primary_source(row)
+        if source is None:
+            continue
+        organization = short[row["university"]]
+        document = documents.get(organization, source["document"])
+        section = re.sub(r"^Пункт\s+", "", source.get("section") or "")
+        page = source.get("page")
+        chunks.append(
+            {
+                "university": organization,
+                "document": document,
+                "section": section or None,
+                "page_start": page,
+                "page_end": page,
+                "text": (
+                    f"{condition} Право: {right}. "
+                    f"Программ с таким условием: {len(group)}."
+                ),
+            }
+        )
+        for example in group[:2]:
+            source = _olympiad_program_source(example)
+            if source is None:
+                continue
+            section = re.sub(r"^Пункт\s+", "", source.get("section") or "")
+            page = source.get("page")
+            chunks.append(
+                {
+                    "university": organization,
+                    "document": documents.get(organization, source["document"]),
+                    "section": section or None,
+                    "page_start": page,
+                    "page_end": page,
+                    "text": (
+                        f"{example['program_code']} {example['program']} — "
+                        f"право: {example['right']}."
+                    ),
+                }
+            )
+    return chunks
+
+
+def _consultation_sources(question, achievement=None):
+    search = _corpus_search()
+    chunks = []
+    if isinstance(achievement, str) and achievement:
+        chunks.extend(_achievement_chunks(search, question, achievement))
+    if not chunks:
+        chunks = _olympiad_chunks(search, question)
+    if not chunks:
+        chunks = search.lookup(question).get("chunks", [])
+    sources = []
+    fragments = []
+    for chunk in chunks:
+        if scanner.is_infected(chunk["text"]):
+            continue
+        page = chunk.get("page_start")
+        end = chunk.get("page_end")
+        if page is not None:
+            location = f"стр. {page}"
+            if end and end != page:
+                location += f"–{end}"
+        elif chunk.get("line"):
+            location = f"строка {chunk['line']}"
+        else:
+            location = "страницы не подтверждены"
+        if chunk.get("section"):
+            prefix = (
+                "" if chunk["section"].lower().startswith("приложение") else "п. "
+            )
+            location = f"{prefix}{chunk['section']}, {location}"
+        source = f"{chunk['university']} → {chunk['document']} → {location}"
+        sources.append(source)
+        fragments.append(f"[{len(sources)}] {source}\n{chunk['text']}")
+    return sources, sanitizer.sanitize("\n\n".join(fragments) or "Данных нет")
+
+
+def _chat_citations(reply, sources, opinion):
+    """Принимаем только ссылки на фрагменты, использованные Юристом."""
+    used = []
+
+    def cite(match):
+        number = int(match[1])
+        if not 1 <= number <= len(sources) or match[0] not in opinion:
+            return "(не подтверждено)"
+        source = sources[number - 1]
+        if source not in used:
+            used.append(source)
+        return f"[{used.index(source) + 1}]"
+
+    text = re.sub(r"\[(\d+)\]", cite, reply)
+    if not used:
+        return "Подтверждения в документах нет. Уточните вуз, год или условие.", []
+    return text, used
+
+
+def chat_events(message, history):
+    """Один маршрут для JSON и SSE. Портфель и каталог запрашиваются по смыслу."""
+    from app.services import portfolio
+
+    recent = "\n".join(
+        f"{item['role']}: {item['text'][:1200]}" for item in history[-6:]
+    )
+    context = (
+        f"ДИАЛОГ:\n{sanitizer.sanitize(recent)}\nВОПРОС:\n{sanitizer.sanitize(message)}"
+    )
+    yield {"event": "status", "agent": "Подборщик", "text": "уточняет задачу…"}
+    plan = _chat_plan(context)
+    action = plan.get("action")
+    sources = []
+    profile = {}
+    if action == "profile" or (
+        action in ("rules", "programs") and plan.get("use_profile") is True
+    ):
+        profile = portfolio.read_portfolio() or {}
+        saved = json.dumps(profile, ensure_ascii=False) if profile else "не заполнен"
+        context += "\nПОРТФЕЛЬ:\n" + sanitizer.sanitize(saved)
+
+    if action == "programs":
+        try:
+            filters = _chat_filters(profile, plan)
+        except ValueError as error:
+            yield {"event": "final", "reply": str(error), "sources": []}
+            return
+        result = {}
+        for event in run_cycle_stream(message, portfolio=filters):
+            if event["event"] == "status":
+                yield event
+            elif event["event"] == "error":
+                raise RuntimeError("Сбой цикла подбора")
+            elif event["event"] == "final":
+                result = event
+        reply = result.get("reply", "").partition("## СПИСОК")[2].strip()
+        if not reply:
+            reply = "Не удалось завершить подбор. Попробуйте ещё раз."
+        sources = result.get("sources", [])
+        if result.get("stop_reason") in ("max_rounds", "max_steps"):
+            reply += (
+                "\n\nПроверка условий не завершена. Уточните их в приёмной комиссии."
+            )
+    elif action in ("rules", "profile"):
+        if action == "rules":
+            query = plan.get("query")
+            if not isinstance(query, str) or not query.strip():
+                query = message
+            elif OLYMPIAD_QUESTION.search(message):
+                query = f"{query} {message}"
+            yield {"event": "status", "agent": "Юрист", "text": "сверяет документы…"}
+            available, fragments = _consultation_sources(query, plan.get("achievement"))
+            opinion, _ = _ask(
+                "layer.md",
+                f"КОНСУЛЬТАЦИЯ\n{context}\nФРАГМЕНТЫ:\n{fragments}",
+            )
+            context += "\nЗАКЛЮЧЕНИЕ ЮРИСТА:\n" + sanitizer.sanitize(opinion)
+        yield {"event": "status", "agent": "Подборщик", "text": "готовит ответ…"}
+        parts = []
+        stats = {}
+        for delta in yandex.ask_role_stream("chat.md", "ОТВЕТ\n" + context, stats):
+            parts.append(delta)
+            yield {"event": "delta", "agent": "Подборщик", "text": delta}
+        print(f"[оркестратор] chat.md: {stats.get('tokens', 0)} токенов (стрим)")
+        reply = "".join(parts)
+        if action == "rules":
+            reply, sources = _chat_citations(reply, available, opinion)
+    else:
+        reply = plan.get("reply") if action == "answer" else None
+    if isinstance(reply, str):
+        reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
+    if not isinstance(reply, str) or not reply:
+        reply = "Не удалось понять вопрос. Уточните, что вы хотите узнать."
+    yield {"event": "final", "reply": reply, "sources": sources}
 
 
 def _parse_program_rows(reply_text, section="СПИСОК"):
@@ -920,6 +1411,88 @@ def _latest_cost(program):
     return None
 
 
+def _card_cost(program, fees, campaign):
+    """Тарифы одной карточки. Групповая цена не переносится на отдельную ОП."""
+    from app.mcp_server import (
+        entrance_rules_index,
+        fee_records,
+        normalize,
+        passing_scores_index,
+    )
+
+    university = program.get("university")
+    name = program.get("program")
+    code = program.get("program_code")
+    direction = program.get("direction") or ""
+    rows = [
+        fee
+        for fee in fees
+        if fee["university"] == university
+        and fee["year"] == campaign
+        and fee["study_form"] == "Очная"
+        and (not fee.get("city") or fee["city"] == program.get("city"))
+        and fee["amount_rub_per_year"] > 0
+    ]
+    if name and code:
+        rows = fee_records(university, code, name, fees=rows)
+    elif (
+        rows
+        and not name
+        and not code
+        and direction
+        and program.get("granularity") == "direction_group"
+    ):
+        key = normalize(direction)
+        rules = entrance_rules_index().get((university, key), ())
+        scores = passing_scores_index().get((university, direction), ())
+        codes = {
+            row["program_code"] for row in (*rules, *scores) if row.get("program_code")
+        }
+        rows = [
+            fee
+            for fee in rows
+            if normalize(fee.get("direction") or fee.get("program") or "") == key
+            or (not fee.get("direction") and fee["program_code"] in codes)
+        ]
+    else:
+        rows = []
+
+    if not rows:
+        cost = _latest_cost(program)
+        if cost and cost.get("year"):
+            if int(cost["year"]) > campaign:
+                return None
+            if int(cost["year"]) < campaign:
+                cost["basis"] = "historical"
+            source = (program.get("latest_tuition") or {}).get("source")
+            if source:
+                cost["source"] = source
+        return cost
+
+    tariffs = []
+    for fee in sorted(rows, key=lambda row: row["amount_rub_per_year"]):
+        source = fee["source"]
+        url = source["url"]
+        if source.get("page"):
+            url = f"{url.split('#')[0]}#page={source['page']}"
+        tariffs.append(
+            {
+                "code": fee["program_code"],
+                "name": fee.get("program") or direction,
+                "rub": fee["amount_rub_per_year"],
+                "url": url,
+                "section": source.get("section"),
+            }
+        )
+    low, high = tariffs[0]["rub"], tariffs[-1]["rub"]
+    return {
+        "year": campaign,
+        "rub": low if low == high else None,
+        "basis": "current",
+        "tariffs": tariffs,
+    }
+
+
 def admission_routes(intent, profile, universities=None):
     """Маршрутизация инструментов по намерению (ТЗ 3-6, B3.7).
 
@@ -941,6 +1514,9 @@ def admission_routes(intent, profile, universities=None):
         item for item in profile.get("olympiads") or () if isinstance(item, dict)
     ]
     options = []
+
+    campaign_match = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
+    campaign = int(campaign_match.group(0)) if campaign_match else 2026
 
     def candidates(funding=None, with_subjects=True):
         """find_programs по городам/направлениям; дубли — конфликт источников (ТЗ 3-7).
@@ -965,6 +1541,7 @@ def admission_routes(intent, profile, universities=None):
                         city=city,
                         direction=direction,
                         limit=100,
+                        campaign=campaign,
                     )
                     if isinstance(answer, dict):
                         rows.extend(answer.get("programs", []))
@@ -1053,6 +1630,9 @@ def admission_routes(intent, profile, universities=None):
             )
 
     if intent == "full_match":
+        from app.mcp_server import FEES_PATH
+
+        fees = json.loads(FEES_PATH.read_bytes())
         preferences = [
             item.lower() for item in profile.get("funding_preferences") or ()
         ]
@@ -1073,10 +1653,6 @@ def admission_routes(intent, profile, universities=None):
         ]
         scores = list(_calc_score_batch(jobs))
         calls.extend(["calc_score"] * len(kept))
-        campaign = 2026
-        campaign_match = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
-        if campaign_match:
-            campaign = int(campaign_match.group(0))
         ranks, rank_calls = _rank_chances_batch(
             kept,
             ege_scores,
@@ -1092,6 +1668,7 @@ def admission_routes(intent, profile, universities=None):
             )
             conflicted = key in conflicts
             sources = program.get("sources") or [program.get("source")]
+            cost = _card_cost(program, fees, campaign)
             rank = ranks.get(key)
             ranking = None
             if rank and rank.get("status") == "ok":
@@ -1133,7 +1710,7 @@ def admission_routes(intent, profile, universities=None):
                         "breakdown": score.get("breakdown"),
                     },
                     ranking=ranking,
-                    cost=_latest_cost(program),
+                    cost=cost,
                 )
             )
             quota_conditions = (
@@ -1151,7 +1728,7 @@ def admission_routes(intent, profile, universities=None):
                         "unknown" if conflicted else "conditional",
                         prefix + "платное обучение; стоимость из каталога",
                         sources,
-                        cost=_latest_cost(program),
+                        cost=cost,
                     )
                 )
             for ground in grounds:
@@ -1164,6 +1741,7 @@ def admission_routes(intent, profile, universities=None):
                             "unknown" if conflicted else "conditional",
                             quota_conditions,
                             sources,
+                            cost=cost,
                         )
                     )
                 if "цел" in ground:
@@ -1175,6 +1753,7 @@ def admission_routes(intent, profile, universities=None):
                             "unknown" if conflicted else "conditional",
                             target_conditions,
                             sources,
+                            cost=cost,
                         )
                     )
 

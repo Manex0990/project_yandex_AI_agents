@@ -1,5 +1,6 @@
 """Тесты веб-слоя: чат (ТЗ 2-1) и экран программ с предупреждениями (ТЗ 2-2, 3-1)."""
 
+import json
 import os
 import sys
 
@@ -9,27 +10,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app import create_app
 
-FAKE_CYCLE = {
-    "rounds_used": 1,
-    "stop_reason": "no_claims",
-    "total_tokens": 42,
-    "reply": (
-        "kind: programs\nround: 1\n\n## СПИСОК\n"
-        "1. «Тестовая программа», Тестовый вуз — балл 227, шанс: средняя\n"
-    ),
-    "sources": ["СПбГУ → Правила приёма → с. 12"],
-}
-
 
 @pytest.fixture(autouse=True)
-def no_live_cycle(monkeypatch, tmp_path):
-    """Юнит-тесты веба не гоняют живой цикл и не пишут в боевую память (D-19)."""
+def no_live_chat(monkeypatch, tmp_path):
     from app.services import chats as chat_store
 
-    def fake_run_cycle(request_text, portfolio=None):
-        return dict(FAKE_CYCLE)
+    def fake_chat(message, history):
+        yield {
+            "event": "final",
+            "reply": "Ответ консультанта [1].",
+            "sources": ["СПбГУ → Правила приёма → с. 12"],
+        }
 
-    monkeypatch.setattr("app.orchestrator.run_cycle", fake_run_cycle)
+    monkeypatch.setattr("app.orchestrator.chat_events", fake_chat)
     monkeypatch.setattr(chat_store, "CHATS_DIR", tmp_path / "chats")
 
 
@@ -289,43 +282,13 @@ def test_chat_service_add_and_get_messages(monkeypatch, tmp_path):
     assert messages[1]["sources"] == [citation]
 
 
-def test_chat_send_calls_orchestrator(client, monkeypatch):
-    """POST /chat/send вызывает run_cycle и возвращает ответ оркестратора."""
-    captured = {}
-
-    def mock_run_cycle(request_text, portfolio=None):
-        captured["request"] = request_text
-        captured["portfolio"] = portfolio
-        return {
-            "rounds_used": 2,
-            "stop_reason": "no_claims",
-            "total_tokens": 1234,
-            "reply": (
-                "kind: programs\nround: 2\n\n## СПИСОК\n1. «Программа», Вуз — 227\n"
-            ),
-            "sources": [],
-        }
-
-    monkeypatch.setattr("app.orchestrator.run_cycle", mock_run_cycle)
-    response = client.post(
-        "/chat/send",
-        json={"message": "test orchestrator call", "session_id": None},
-    )
-    assert response.status_code == 200
-    data = response.get_json()
-    assert "reply" in data
-    assert "session_id" in data
-    assert captured["request"] == "test orchestrator call"
-    assert "Программа" in data["reply"]
-
-
 def test_chat_send_handles_orchestrator_error(client, monkeypatch):
     """POST /chat/send возвращает понятное сообщение при сбое оркестратора."""
 
-    def mock_run_cycle_fail(request_text, portfolio=None):
+    def fail(message, history):
         raise RuntimeError("API недоступен")
 
-    monkeypatch.setattr("app.orchestrator.run_cycle", mock_run_cycle_fail)
+    monkeypatch.setattr("app.orchestrator.chat_events", fail)
     response = client.post(
         "/chat/send",
         json={"message": "test error", "session_id": None},
@@ -658,120 +621,180 @@ def test_programs_show_tuition_from_catalog(client, monkeypatch):
     )
     html = client.get("/programs").get_data(as_text=True)
     assert "350000 ₽" in html and "официальный тариф 2026 года" in html
-    assert "210000 ₽" in html and "историческая цена 2024 года" in html
+    assert "210000 ₽" in html and "архивная цена 2024 года" in html
 
 
 def test_chat_send_stream_sse(client, monkeypatch):
-    """stream=true → SSE: сессия, статусы, дельты и финал с таблицей программ."""
-    import json
-    import sys
+    """JSON и SSE сохраняют один и тот же ответ, без таблиц."""
+    from app.services import chats
 
-    orchestrator = sys.modules["app.orchestrator"]
-
-    def fake_stream(request_text, portfolio=None):
-        yield {"event": "status", "agent": "Подборщик", "text": "подбирает программы…"}
-        yield {"event": "delta", "agent": "Подборщик", "text": "строка списка"}
+    def stream(message, history):
+        yield {"event": "status", "agent": "Юрист", "text": "сверяет документы…"}
+        yield {"event": "delta", "agent": "Подборщик", "text": "Условие"}
         yield {
             "event": "final",
-            "rounds_used": 1,
-            "stop_reason": "no_claims",
-            "total_tokens": 42,
-            "reply": (
-                "kind: programs\nround: 1\n\n## СПИСОК\n"
-                "1. «Программа», Вуз — балл 227, шанс: средняя\n"
-            ),
-            "sources": ["СПбГУ → Правила → с. 1"],
+            "reply": "Условие уточнено [1].",
+            "sources": ["СПбГУ → Правила → стр. 1"],
         }
 
-    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
-    response = client.post(
-        "/chat/send",
-        json={"message": "стрим", "session_id": None, "stream": True},
-    )
-    assert response.status_code == 200
+    monkeypatch.setattr("app.orchestrator.chat_events", stream)
+    response = client.post("/chat/send", json={"message": "Вопрос", "stream": True})
     assert response.mimetype == "text/event-stream"
+    events = [
+        json.loads(line[6:])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [event["event"] for event in events] == [
+        "session",
+        "status",
+        "delta",
+        "final",
+    ]
+    final = events[-1]
+    assert set(final) == {"event", "session_id", "reply", "sources"}
+    assert final["session_id"] == events[0]["session_id"]
+    assert final["reply"] == "Условие уточнено."
+    assert final["sources"][0]["page"] == "стр. 1"
+    dialog = chats.read_dialog(final["session_id"])
+    assert [m["text"] for m in dialog["messages"]] == ["Вопрос", final["reply"]]
+    assert dialog["messages"][-1]["sources"] == ["СПбГУ → Правила → стр. 1"]
+
+
+def test_chat_history_is_local_to_session(client, monkeypatch):
+    histories = []
+
+    def respond(message, history):
+        histories.append([item["text"] for item in history])
+        yield {"event": "final", "reply": "Ответ", "sources": []}
+
+    monkeypatch.setattr("app.orchestrator.chat_events", respond)
+    first = client.post("/chat/send", json={"message": "ГТО в СПбГУ?"}).get_json()
+    client.post(
+        "/chat/send",
+        json={"message": "А в МЭИ?", "session_id": first["session_id"]},
+    )
+    client.post("/chat/send", json={"message": "Привет"})
+    assert histories == [[], ["ГТО в СПбГУ?", "Ответ"], []]
+
+
+def test_chat_stream_failure_does_not_expose_provider_error(client, monkeypatch):
+    def fail(message, history):
+        raise RuntimeError("private-provider-details")
+
+    monkeypatch.setattr("app.orchestrator.chat_events", fail)
+    response = client.post("/chat/send", json={"message": "Привет", "stream": True})
     body = response.get_data(as_text=True)
-    assert '"event": "session"' in body
-    assert '"event": "status"' in body
-    assert '"event": "delta"' in body
-    assert '"event": "final"' in body
-    assert "строка списка" in body
-    assert '"programs"' in body and "Программа" in body
-    assert '"rows"' in body and "227" in body
-    session_id = json.loads(
-        next(line for line in body.splitlines() if '"event": "session"' in line)[6:]
-    )["session_id"]
-    from app.services import chats as chat_store
-
-    dialog = chat_store.read_dialog(session_id)
-    assert dialog["messages"][0]["text"] == "стрим"
-    assert dialog["messages"][-1]["sources"] == ["СПбГУ → Правила → с. 1"]
+    assert '"event": "final"' in body and "Модель недоступна" in body
+    assert "private-provider-details" not in body
 
 
-def test_chat_send_stream_also_considered(client, monkeypatch):
-    """SSE-финал отдаёт рубрику «ТАКЖЕ РАССМОТРИТЕ» отдельным блоком (D-42)."""
-    import sys
+def test_programs_show_tariff_range_and_missing_price(client, monkeypatch):
+    tariffs = [
+        dict(
+            code="03.03.02",
+            name=name,
+            rub=amount,
+            url="https://example.org/fees.pdf#page=3",
+        )
+        for name, amount in [("Оптика", 310000), ("Астрофизика", 330000)]
+    ]
+    _use_admission_routes(
+        monkeypatch,
+        [
+            _option(
+                program="Физика",
+                cost=dict(year=2026, basis="current", rub=None, tariffs=tariffs),
+            ),
+            _option(program="Нет цены"),
+        ],
+    )
+    html = client.get("/programs").get_data(as_text=True)
+    assert "310000–330000 ₽" in html and "тарифы 2026 года" in html
+    assert "Оптика" in html and "Астрофизика" in html and "fees.pdf#page=3" in html
+    assert "undefined" not in html and "None ₽" not in html
+    assert 'metric-value empty">Данных нет' in html
 
-    orchestrator = sys.modules["app.orchestrator"]
 
-    def fake_stream(request_text, portfolio=None):
+def test_programs_reuse_selection_until_profile_changes(client, monkeypatch):
+    profile = {"city": "Москва"}
+    calls = []
+
+    def select(intent, current):
+        calls.append(current["city"])
+        return _live_response([_option(program=current["city"])])
+
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: dict(profile))
+    monkeypatch.setattr("app.orchestrator.admission_routes", select)
+    first = client.get("/programs").get_data(as_text=True)
+    second = client.get("/programs").get_data(as_text=True)
+    assert 'id="programs-loading"' in first and 'id="programs-loading"' not in second
+    assert "Москва" in second and calls == ["Москва"]
+    profile["city"] = "Казань"
+    assert "Казань" in client.get("/programs").get_data(as_text=True)
+    assert calls == ["Москва", "Казань"]
+
+
+def test_plain_chat_reply_keeps_sources_scores_and_codes(client, monkeypatch):
+    from app.services import chats
+
+    def stream(message, history):
         yield {
             "event": "final",
-            "rounds_used": 1,
-            "stop_reason": "no_claims",
-            "total_tokens": 42,
             "reply": (
-                "kind: programs\nround: 1\n\n## СПИСОК\n"
-                "1. «Программа», Вуз — балл 227, шанс: средняя\n\n"
-                "## ТАКЖЕ РАССМОТРИТЕ\n| Вуз | Программа | Шанс |\n"
-                "| РАНХиГС | «Смежная» | надёжные |\n\n"
-                "## ОТВЕТ\nЛьготы победителя ВсОШ: БВИ или 100 баллов;\n"
-                "в чанках ВШЭ подтверждений нет — данных нет.\n"
+                "### **Поступление**\n\n1. *Физика* — 80 [1].\n"
+                "2) Код 09.03.01.\n[1] [2]"
             ),
-            "sources": [],
-            "also_considered": [
-                ["Смежная", "РАНХиГС", "74.2 (зачислены 2025 г.)", "надёжные"]
-            ],
+            "sources": ["Вуз → Правила → с. 2", "Вуз → Приказ → с. 5"],
         }
 
-    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
-    response = client.post(
-        "/chat/send",
-        json={"message": "посоветуй", "session_id": None, "stream": True},
-    )
-    body = response.get_data(as_text=True)
-    assert '"also_considered"' in body
-    assert "РАНХиГС" in body and "Смежная" in body
-    assert "БВИ или 100 баллов" in body
+    monkeypatch.setattr("app.orchestrator.chat_events", stream)
+    question = "**Мой вопрос** [1]"
+    data = client.post("/chat/send", json={"message": question}).get_json()
+    assert data["reply"] == "Поступление\n\nФизика — 80.\nКод 09.03.01."
+    assert len(data["sources"]) == 2
+    messages = chats.read_dialog(data["session_id"])["messages"]
+    assert messages[0]["text"] == question
+    assert messages[1]["text"] == data["reply"]
 
 
-def test_chat_send_stream_also_fallback(client, monkeypatch):
-    """Без секции модели SSE-финал берёт рубрику, собранную оркестратором (D-42)."""
-    import sys
+def test_history_formats_only_assistant_text(client):
+    from app.services import chats
 
-    orchestrator = sys.modules["app.orchestrator"]
+    dialog = chats.create_dialog()
+    chats.append_message(dialog, "user", "**ЕГЭ** [1]")
+    old = "Баллы за _ГТО_ [2] — 5. Стоимость 2 * 300 000 ₽."
+    chats.append_message(dialog, "assistant", old, ["Вуз → Правила → с. 2"])
+    html = client.get(f"/chat?session_id={dialog}").get_data(as_text=True)
+    assert "**ЕГЭ** [1]" in html
+    assert "Баллы за ГТО — 5. Стоимость 2 * 300 000 ₽." in html
+    assert 'data-page="с. 2"' in html
+    assert chats.read_dialog(dialog)["messages"][-1]["text"] == old
 
-    def fake_stream(request_text, portfolio=None):
+
+def test_chat_table_survives_reload_and_keeps_first_row(client, monkeypatch):
+    def stream(message, history):
         yield {
             "event": "final",
-            "rounds_used": 1,
-            "stop_reason": "no_claims",
-            "total_tokens": 42,
             "reply": (
                 "kind: programs\nround: 1\n\n## СПИСОК\n"
-                "1. «Программа», Вуз — балл 227, шанс: средняя\n"
+                "Физика | Вуз А | 85 | надёжные\n"
+                "Химия | Вуз Б | 86 | средние\n\n"
+                "## ТАКЖЕ РАССМОТРИТЕ\n"
+                "| **Программа** | Вуз | Цена | Год |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Дизайн | Вуз В | 300 000 ₽ | 2026 |\n\n"
+                "Ориентир по статистике [1]."
             ),
-            "sources": [],
-            "also_considered": [
-                ["Смежная", "РАНХиГС", "74.2 (зачислены 2025 г.)", "надёжные"]
-            ],
+            "sources": ["Вуз → Правила → с. 2"],
         }
 
-    monkeypatch.setattr(orchestrator, "run_cycle_stream", fake_stream)
-    response = client.post(
-        "/chat/send",
-        json={"message": "посоветуй", "session_id": None, "stream": True},
-    )
-    body = response.get_data(as_text=True)
-    assert '"also_considered"' in body
-    assert "Смежная" in body
+    monkeypatch.setattr("app.orchestrator.chat_events", stream)
+    data = client.post("/chat/send", json={"message": "Сравни"}).get_json()
+    assert data["blocks"][0]["rows"][0][0] == "Физика"
+    assert data["blocks"][2]["columns"] == ["Программа", "Вуз", "Цена", "Год"]
+    html = client.get(f"/chat?session_id={data['session_id']}").get_data(as_text=True)
+    assert html.count('class="chat-programs"') == 2
+    assert "<td>Физика</td>" in html and "<td>300 000 ₽</td>" in html
+    assert "Ориентир по статистике." in html and 'data-page="с. 2"' in html
+    assert "kind: programs" not in html and "**Программа**" not in html

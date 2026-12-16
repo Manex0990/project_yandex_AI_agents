@@ -5,10 +5,12 @@ create_dialog / list_dialogs / read_dialog / append_message.
 """
 
 import json
+import re
 
 from flask import (
     Blueprint,
     Response,
+    current_app,
     jsonify,
     redirect,
     render_template,
@@ -20,12 +22,69 @@ from app.services import chats as chat_store
 
 chat_bp = Blueprint("chat", __name__)
 
-# сообщения пользователю по причине остановки цикла (stop_reason оркестратора)
-_STOP_MESSAGES = {
-    "no_claims": "Подбор завершён, замечаний по условиям нет.",
-    "max_rounds": "Достигнут предел раундов подбора.",
-    "max_steps": "Достигнут предел шагов подбора.",
-}
+
+def _plain_reply(text):
+    """Только текст ассистента, после сопоставления ссылок с документами."""
+    text = re.sub(r"(?i)^\s*kind: programs\s+round: \d+\s*", "", text)
+    text = re.sub(r"(?im)^## (?:СПИСОК|ОТВЕТ)[ \t]*$", "", text)
+    text = re.sub(r"(?im)^## ТАКЖЕ РАССМОТРИТЕ[ \t]*$", "Также рассмотрите", text)
+    text = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", text)
+    text = re.sub(r"\[\d{1,3}(?:[ ,–-]+\d{1,3})*\]", "", text)
+    text = re.sub(
+        r"(?m)^[ \t]*(?:#{1,6}|>|[-+*•]|\d{1,2}[.)]|\(\d{1,2}\))[ \t]+", "", text
+    )
+    text = re.sub(r"\*{2,}|__|~~|\x60+", "", text)
+    text = re.sub(r"(?m)(?<=\s)\(\d{1,2}\)(?=[.,;!?]|\s*$)", "", text)
+    text = re.sub(r"(?<!\w)\*([^\s*][^*\n]*?)\*(?!\w)", r"\1", text)
+    text = re.sub(r"(?<!\w)_([^\n_]+)_(?!\w)", r"\1", text)
+    text = re.sub(r"[ \t]+([.,!?;:])", r"\1", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _reply_blocks(text):
+    """Фрагменты ответа с таблицами, включая подборки без заголовков из истории."""
+    blocks = []
+    lines = text.splitlines()
+    pos = 0
+    while pos < len(lines):
+        start = pos
+        is_table = "|" in lines[pos]
+        while pos < len(lines) and ("|" in lines[pos]) == is_table:
+            pos += 1
+        segment = lines[start:pos]
+        if is_table:
+            rows = [
+                [cell.strip() for cell in line.strip().strip("|").split("|")]
+                for line in segment
+            ]
+            width = len(rows[0])
+            divider = len(rows) > 1 and all(
+                re.fullmatch(r":?-{2,}:?", cell) for cell in rows[1]
+            )
+            header = divider or any(
+                re.fullmatch(
+                    r"вуз|программа|название|направление|университет|шанс", cell, re.I
+                )
+                for cell in rows[0]
+            )
+            if width >= 2 and all(len(row) == width for row in rows):
+                first_data = 2 if divider else 1
+                if header and len(rows) > first_data:
+                    blocks.append({"columns": rows[0], "rows": rows[first_data:]})
+                    continue
+                if not header and width == 4:
+                    blocks.append(
+                        {
+                            "columns": ["Программа", "Вуз", "Балл", "Шанс"],
+                            "rows": rows,
+                        }
+                    )
+                    continue
+        paragraph = "\n".join(segment).strip()
+        if paragraph:
+            blocks.append({"text": paragraph})
+    return blocks
 
 
 def _citation_items(citations):
@@ -96,10 +155,20 @@ def chat():
             if msg["role"] == "assistant":
                 sources = _citation_items(msg.get("sources") or [])
                 break
-        view_messages = [
-            {**msg, "sources": _citation_items(msg.get("sources") or [])}
-            for msg in messages
-        ]
+        for msg in messages:
+            text = msg["text"]
+            blocks = (
+                _reply_blocks(_plain_reply(text))
+                if msg["role"] == "assistant"
+                else [{"text": text}]
+            )
+            view_messages.append(
+                {
+                    "role": msg["role"],
+                    "blocks": blocks,
+                    "sources": _citation_items(msg.get("sources") or []),
+                }
+            )
 
     return render_template(
         "chat.html",
@@ -118,134 +187,55 @@ def chat_sessions():
 
 @chat_bp.route("/chat/send", methods=["POST"])
 def chat_send():
-    """Отправка сообщения: JSON-ответ или SSE-стрим процесса (stream=true)."""
+    """Один и тот же ответ консультанта в JSON и в потоке SSE."""
     data = request.get_json(silent=True) or {}
     message = str(data.get("message", "")).strip()
     if not message:
         return jsonify({"error": "Сообщение не может быть пустым"}), 400
+    session_id = _get_or_create_session(data.get("session_id"), _title_from(message))
+    events = _chat_events(session_id, message)
     if data.get("stream"):
         return Response(
-            stream_with_context(_chat_send_stream(data, message)),
+            stream_with_context(
+                "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                for event in events
+            ),
             mimetype="text/event-stream",
         )
+    final = next(event for event in events if event["event"] == "final")
+    final.pop("event")
+    return jsonify(final)
 
-    session_id = _get_or_create_session(data.get("session_id"), _title_from(message))
 
-    # Сохраняем сообщение пользователя
+def _chat_events(session_id, message):
+    from app.orchestrator import chat_events
+
+    history = _history(session_id)
     chat_store.append_message(session_id, "user", message)
-
-    reply, sources = _run_orchestrator(message)
-
-    # Сохраняем ответ ассистента (источники — строки цитат, SCHEMA.md, раздел 4)
-    chat_store.append_message(session_id, "assistant", reply, sources)
-
-    return jsonify(
-        {
-            "reply": reply,
-            "sources": _citation_items(sources),
-            "session_id": session_id,
-        }
-    )
-
-
-def _finalize_reply(result):
-    """Reply и источники из итога цикла; сбой или невалидный ответ — понятный текст."""
-    stop = result.get("stop_reason", "")
-    reply = result.get("reply") or ""
-    if not reply:
-        if stop.startswith("invalid_"):
-            reply = "Не удалось обработать запрос. Попробуйте переформулировать."
-        else:
-            reply = _STOP_MESSAGES.get(stop, "Подбор завершён.")
-    return reply, result.get("sources") or []
-
-
-def _run_orchestrator(message):
-    """Синхронный вызов цикла; сбой деградирует в понятный текст, а не 500."""
+    yield {"event": "session", "session_id": session_id}
+    reply, sources = "Не удалось получить ответ. Попробуйте ещё раз.", []
     try:
-        from app.orchestrator import run_cycle
-        from app.services import portfolio as portfolio_store
-
-        result = run_cycle(message, portfolio=portfolio_store.read_portfolio())
-        return _finalize_reply(result)
-    except RuntimeError as exc:
-        reply = f"Модель недоступна: {exc}. Настройте YANDEX_API_KEY в .env для работы."
-        return reply, []
-    except Exception as exc:
-        return f"Ошибка оркестратора: {exc}", []
-
-
-def _sse(event):
-    """Строка Server-Sent Events для одного события стрима."""
-    return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-
-
-def _chat_send_stream(data, message):
-    """SSE-генератор: статусы и дельты агентов, финал с таблицей программ."""
-    session_id = _get_or_create_session(data.get("session_id"), _title_from(message))
-    yield _sse({"event": "session", "session_id": session_id})
-    chat_store.append_message(session_id, "user", message)
-    try:
-        from app.orchestrator import _parse_program_rows, run_cycle_stream
-        from app.services import portfolio as portfolio_store
-
-        result = {}
-        for event in run_cycle_stream(
-            message, portfolio=portfolio_store.read_portfolio()
-        ):
-            if event.get("event") == "final":
-                result = event
-                continue
-            yield _sse(event)
-        reply, sources = _finalize_reply(result)
-    except Exception as exc:
-        reply, sources = f"Ошибка оркестратора: {exc}", []
+        for event in chat_events(message, history):
+            if event["event"] == "final":
+                reply = _plain_reply(event["reply"]) or "Уточните, пожалуйста, вопрос."
+                sources = event["sources"]
+                break
+            yield event
+    except Exception as error:
+        # Ответ провайдера может содержать секреты и текст запроса.
+        current_app.logger.warning("Ошибка консультации: %s", type(error).__name__)
+        reply = "Модель недоступна. Попробуйте ещё раз позже."
     chat_store.append_message(session_id, "assistant", reply, sources)
-    columns, rows = _parse_program_rows(reply)
-    also_columns, also_rows = _parse_program_rows(reply, "ТАКЖЕ РАССМОТРИТЕ")
-    if also_rows is None or not also_rows:
-        # Рубрику модель может не дать — собирает оркестратор из rank_chances (D-42)
-        fallback = result.get("also_considered") or []
-        if fallback:
-            also_columns = ["Программа", "Вуз", "Средний балл зачисленных", "Шанс"]
-            also_rows = fallback
-    ranking = result.get("ranking") or {}
-    if columns is None and rows:
-        by_program = {}
-        for key, entry in ranking.items():
-            university, program, direction = key
-            by_program.setdefault((university, program), entry)
-            if direction:
-                by_program.setdefault((university, direction), entry)
-        enriched = []
-        for row in rows:
-            values = list(row[:2]) + [row[2] or "", "", row[3] or ""]
-            entry = by_program.get((row[1], row[0]))
-            if entry and entry.get("average_score") is not None:
-                year_note = (
-                    f" (зачислены {entry['year']} г.)" if entry.get("year") else ""
-                )
-                values[3] = f"{entry['average_score']}{year_note}"
-            enriched.append(values)
-        columns = [
-            "Программа",
-            "Вуз",
-            "Балл абитуриента",
-            "Средний балл зачисленных",
-            "Шанс",
-        ]
-        rows = enriched
-    final_event = {
+    final = {
         "event": "final",
         "reply": reply,
         "sources": _citation_items(sources),
-        "programs": {"columns": columns, "rows": rows},
-        "answer_text": result.get("answer_text") or "",
         "session_id": session_id,
     }
-    if also_rows:
-        final_event["also_considered"] = {"columns": also_columns, "rows": also_rows}
-    yield _sse(final_event)
+    blocks = _reply_blocks(reply)
+    if any("rows" in block for block in blocks):
+        final["blocks"] = blocks
+    yield final
 
 
 @chat_bp.route("/chat/dialog/delete", methods=["POST"])

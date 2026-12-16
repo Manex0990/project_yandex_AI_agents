@@ -39,7 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (modalSourceUni) modalSourceUni.textContent = src.university || "Первоисточник";
         if (modalSourceTitle) modalSourceTitle.textContent = src.document || "Документ приёмной комиссии";
-        if (modalSourceMeta) modalSourceMeta.textContent = `Страница документа: ${src.page ?? "не указана"}`;
+        if (modalSourceMeta) modalSourceMeta.textContent = `Место в документе — ${src.page || "не указано"}`;
         if (modalSourceBody) {
             modalSourceBody.textContent = src.snippet
                 ? src.snippet
@@ -379,9 +379,54 @@ document.addEventListener("DOMContentLoaded", () => {
     const newChatSidebar = document.getElementById("new-chat-sidebar");
     const sessionList = document.getElementById("session-list");
 
+    // В пределах вкладки запоминаем только идентификатор, без текста сообщений.
+    const chatLinks = document.querySelectorAll('.site-header a[href="/chat"]');
+    function chatUrl(id) {
+        return id ? "/chat?session_id=" + encodeURIComponent(id) : "/chat";
+    }
+    function syncChatLinks() {
+        const id = sessionInput ? sessionInput.value : sessionStorage.getItem("activeDialog");
+        chatLinks.forEach(link => { link.href = chatUrl(id); });
+    }
+    function setDialog(id) {
+        sessionInput.value = id;
+        if (id) sessionStorage.setItem("activeDialog", id);
+        else sessionStorage.removeItem("activeDialog");
+        history.replaceState(history.state, "", chatUrl(id));
+        syncChatLinks();
+    }
+    window.addEventListener("pageshow", syncChatLinks);
     if (!form || !input || !messagesDiv) {
+        syncChatLinks();
         return;
     }
+    setDialog(sessionInput.value);
+
+    function welcome() {
+        messagesDiv.replaceChildren(document.getElementById("welcome-template").content.cloneNode(true));
+    }
+
+    function resizeInput() {
+        input.style.height = "auto";
+        input.style.height = input.scrollHeight + "px";
+    }
+
+    if (!messagesDiv.childElementCount) welcome();
+    else messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    messagesDiv.addEventListener("click", (event) => {
+        const starter = event.target.closest(".starter");
+        if (!starter || input.disabled) return;
+        input.value = starter.querySelector("span").textContent;
+        resizeInput();
+        input.focus();
+    });
+    input.addEventListener("input", resizeInput);
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            form.requestSubmit();
+        }
+    });
 
     function createSourceLink(src, className) {
         const link = document.createElement("a");
@@ -395,7 +440,7 @@ document.addEventListener("DOMContentLoaded", () => {
             link.target = "_blank";
             link.rel = "noopener noreferrer";
         }
-        link.textContent = `${src.university} → ${src.document} → стр. ${src.page}`;
+        link.textContent = `${src.university} → ${src.document} → ${src.page}`;
         return link;
     }
 
@@ -405,16 +450,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const label = document.createElement("span");
         label.className = "message-sources-label";
-        label.textContent = "Источники ответа:";
+        label.textContent = "Источники";
         box.appendChild(label);
-
-        if (!Array.isArray(sources) || sources.length === 0) {
-            const empty = document.createElement("span");
-            empty.className = "empty";
-            empty.textContent = "Данных нет";
-            box.appendChild(empty);
-            return box;
-        }
 
         const list = document.createElement("div");
         list.className = "message-sources-list";
@@ -425,7 +462,36 @@ document.addEventListener("DOMContentLoaded", () => {
         return box;
     }
 
-    function appendMessage(role, text, extraClass = "", sources = null) {
+    function replyBlock(block) {
+        if (!block.rows) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = block.text;
+            return paragraph;
+        }
+        const wrapper = document.createElement("div");
+        wrapper.className = "reply-table";
+        wrapper.tabIndex = 0;
+        wrapper.setAttribute("role", "region");
+        wrapper.setAttribute("aria-label", "Подбор программ");
+        const table = document.createElement("table");
+        table.className = "chat-programs";
+        const head = table.createTHead().insertRow();
+        for (const column of block.columns) {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = column;
+            head.appendChild(th);
+        }
+        const body = table.createTBody();
+        for (const cells of block.rows) {
+            const row = body.insertRow();
+            for (const value of cells) row.insertCell().textContent = value;
+        }
+        wrapper.appendChild(table);
+        return wrapper;
+    }
+
+    function appendMessage(role, text, extraClass = "", sources = null, blocks = null) {
         const emptyState = document.getElementById("chat-empty-state");
         if (emptyState) {
             emptyState.remove();
@@ -438,13 +504,10 @@ document.addEventListener("DOMContentLoaded", () => {
         meta.className = "message-meta";
         meta.textContent = role === "user" ? "Вы" : "Ассистент";
 
-        const paragraph = document.createElement("p");
-        paragraph.textContent = text;
-
         msgWrapper.appendChild(meta);
-        msgWrapper.appendChild(paragraph);
+        for (const block of blocks || [{ text }]) msgWrapper.appendChild(replyBlock(block));
 
-        if (role === "assistant" && !extraClass.includes("typing") && !extraClass.includes("error")) {
+        if (role === "assistant" && sources?.length) {
             msgWrapper.appendChild(buildInlineSourcesBlock(sources));
         }
 
@@ -463,7 +526,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!Array.isArray(sources) || sources.length === 0) {
             const empty = document.createElement("p");
             empty.className = "empty";
-            empty.textContent = "Данных нет";
+            empty.textContent = "Здесь появятся документы, на которые опирается ответ.";
             sourcesDiv.appendChild(empty);
             return;
         }
@@ -486,7 +549,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (sessions.length === 0) {
                     const empty = document.createElement("p");
                     empty.className = "empty";
-                    empty.textContent = "Данных нет";
+                    empty.textContent = "Здесь сохранятся ваши диалоги.";
                     sessionList.appendChild(empty);
                     return;
                 }
@@ -513,7 +576,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     function switchSession(sessionId) {
         if (!sessionInput) return;
-        sessionInput.value = sessionId;
+        setDialog(sessionId);
         updateClearButton();
 
         if (sessionList) {
@@ -522,67 +585,43 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
 
-        fetch(`/chat?session_id=${encodeURIComponent(sessionId)}`)
-            .then((r) => r.text())
+        fetch(chatUrl(sessionId))
+            .then((r) => {
+                if (!r.ok) throw new Error("Не удалось открыть диалог");
+                return r.text();
+            })
             .then((html) => {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, "text/html");
                 const msgElements = doc.querySelectorAll(".messages .message");
-                messagesDiv.textContent = "";
-
-                if (msgElements.length === 0) {
+                if (sessionInput.value !== sessionId) return;
+                if (!msgElements.length) {
                     resetChat(false);
                     return;
                 }
-
-                let lastSources = [];
-                msgElements.forEach((el) => {
-                    const role = el.classList.contains("user") ? "user" : "assistant";
-                    const textEl = el.querySelector("p");
-                    const chipEls = el.querySelectorAll(".source-chip");
-                    const msgSources = Array.from(chipEls).map((chip) => ({
-                        university: chip.dataset.university || "",
-                        document: chip.dataset.document || "",
-                        page: chip.dataset.page || "",
-                        snippet: chip.dataset.snippet || "",
-                        url: chip.getAttribute("href") || "#",
-                    }));
-                    if (role === "assistant") {
-                        lastSources = msgSources;
-                    }
-                    if (textEl) {
-                        appendMessage(role, textEl.textContent, "", msgSources);
-                    }
-                });
-                renderSidebarSources(lastSources);
+                // Переносим весь ответ вместе с таблицами, абзацами и источниками.
+                messagesDiv.replaceChildren(...msgElements);
+                const sidebar = doc.getElementById("sources");
+                if (sidebar && sourcesDiv) sourcesDiv.replaceChildren(...sidebar.childNodes);
+                messagesDiv.scrollTop = messagesDiv.scrollHeight;
             })
             .catch(() => {
-                appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+                if (sessionInput.value === sessionId) {
+                    appendMessage("assistant", "Не удалось загрузить историю диалога.", "error");
+                }
             });
     }
 
     function resetChat(clearSession = true) {
         if (clearSession && sessionInput) {
-            sessionInput.value = "";
+            setDialog("");
         }
         if (sessionList) {
             sessionList.querySelectorAll(".session-item").forEach((item) => {
                 item.classList.remove("active");
             });
         }
-        messagesDiv.textContent = "";
-        const emptyBox = document.createElement("div");
-        emptyBox.id = "chat-empty-state";
-        emptyBox.className = "empty-box";
-        const emptyIdx = document.createElement("span");
-        emptyIdx.className = "empty-index";
-        emptyIdx.textContent = "00";
-        const emptyText = document.createElement("p");
-        emptyText.className = "empty";
-        emptyText.textContent = "Начат новый диалог. Задайте первый вопрос ниже.";
-        emptyBox.appendChild(emptyIdx);
-        emptyBox.appendChild(emptyText);
-        messagesDiv.appendChild(emptyBox);
+        welcome();
         renderSidebarSources([]);
         updateClearButton();
         input.focus();
@@ -610,7 +649,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function updateClearButton() {
         if (!clearDialogBtn) return;
-        clearDialogBtn.disabled = !(sessionInput && sessionInput.value);
+        clearDialogBtn.disabled = input.disabled || !(sessionInput && sessionInput.value);
     }
 
     if (clearDialogBtn) {
@@ -641,125 +680,61 @@ document.addEventListener("DOMContentLoaded", () => {
 
     loadSessions();
 
-    function buildProgramsTable(programTable) {
-        const columns = programTable.columns || [
-            "Программа",
-            "Вуз",
-            "Балл",
-            "Шанс",
-        ];
-        const rows = programTable.rows || [];
-        const table = document.createElement("table");
-        table.className = "chat-programs";
-        const headRow = table.createTHead().insertRow();
-        columns.forEach((title) => {
-            const th = document.createElement("th");
-            th.textContent = title;
-            headRow.appendChild(th);
-        });
-        const body = table.createTBody();
-        rows.forEach((row) => {
-            const tr = body.insertRow();
-            row.forEach((value) => {
-                const td = tr.insertCell();
-                td.textContent = value === "" || value === null || value === undefined ? "—" : value;
-            });
-        });
-        return table;
-    }
-
-    function buildReplySource(rawReply) {
-        const box = document.createElement("details");
-        box.className = "reply-source";
-        const summary = document.createElement("summary");
-        summary.textContent = "Полный ответ модели (файл обмена)";
-        const pre = document.createElement("pre");
-        pre.textContent = rawReply;
-        box.appendChild(summary);
-        box.appendChild(pre);
-        return box;
-    }
-
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const message = input.value.trim();
-        if (!message) {
+        if (!message || input.disabled) {
             return;
         }
         const currentSessionId = sessionInput ? sessionInput.value : "";
-        appendMessage("user", message);
+        appendMessage("user", message, "is-new");
         input.value = "";
+        resizeInput();
+        form.classList.add("sending");
         input.disabled = true;
+        sessionList.inert = true;
+        newChatBtn.disabled = true;
         if (sendBtn) {
             sendBtn.disabled = true;
         }
         const processDetails = document.createElement("details");
-        processDetails.className = "process-card";
-        processDetails.open = true;
+        updateClearButton();
+        processDetails.className = "process-card thinking";
         const processSummary = document.createElement("summary");
         processSummary.className = "process-head";
-        processSummary.textContent = "Процесс подбора…";
+        processSummary.textContent = "Готовлю ответ…";
         const processLog = document.createElement("div");
         processLog.className = "process-log";
         processDetails.appendChild(processSummary);
         processDetails.appendChild(processLog);
         messagesDiv.appendChild(processDetails);
 
-        let activeStreamEl = null;
-        let activeAgent = "";
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
         let finalData = null;
         let lastError = null;
 
         function finalizeAssistant(errorMessage) {
+            processDetails.classList.remove("thinking");
             processSummary.textContent = errorMessage
                 ? "Процесс прерван с ошибкой"
-                : "Процесс подбора (завершён)";
+                : "Как подготовлен ответ";
             processDetails.open = false;
             if (errorMessage) {
                 appendMessage("assistant", errorMessage, "error");
                 return;
             }
             const sources = Array.isArray(finalData?.sources) ? finalData.sources : [];
-            const programTable = finalData?.programs || {};
-            const programRows = Array.isArray(programTable.rows) ? programTable.rows : [];
-            const resultNode = appendMessage(
-                "assistant",
-                finalData?.reply || "Данных нет",
-                "",
-                sources
-            );
-            const answerText = finalData?.answer_text || "";
-            if (answerText) {
-                resultNode.querySelector("p").textContent = answerText;
-            }
-            if (programRows.length > 0 && !answerText) {
-                resultNode.querySelector("p").textContent = "Подобранные программы:";
-                resultNode.insertBefore(
-                    buildProgramsTable(programTable),
-                    resultNode.querySelector(".message-sources")
-                );
-                resultNode.appendChild(buildReplySource(finalData.reply));
-            } else if (answerText) {
-                resultNode.appendChild(buildReplySource(finalData.reply));
-            }
-            const alsoTable = finalData?.also_considered;
-            const alsoRows = Array.isArray(alsoTable?.rows) ? alsoTable.rows : [];
-            if (alsoRows.length > 0) {
-                const alsoLead = document.createElement("p");
-                alsoLead.textContent = "Можете также рассмотреть:";
-                resultNode.insertBefore(alsoLead, resultNode.querySelector(".message-sources"));
-                resultNode.insertBefore(
-                    buildProgramsTable(alsoTable),
-                    resultNode.querySelector(".message-sources")
-                );
+            const answer = appendMessage("assistant", finalData.reply || "Данных нет", "is-new", sources, finalData.blocks);
+            if (answer.offsetHeight > messagesDiv.clientHeight) {
+                messagesDiv.scrollTop -= answer.offsetHeight - messagesDiv.clientHeight + 12;
             }
             renderSidebarSources(sources);
         }
 
         function handleStreamEvent(event) {
             if (event.event === "session") {
-                if (sessionInput && !currentSessionId && event.session_id) {
-                    sessionInput.value = event.session_id;
+                if (sessionInput && event.session_id) {
+                    setDialog(event.session_id);
                     updateClearButton();
                 }
                 return;
@@ -769,20 +744,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 step.className = "process-step";
                 step.textContent = `${event.agent}: ${event.text}`;
                 processLog.appendChild(step);
-                activeAgent = event.agent;
-                activeStreamEl = document.createElement("div");
-                activeStreamEl.className = "process-stream";
-                processLog.appendChild(activeStreamEl);
+                processSummary.textContent = step.textContent;
                 processLog.scrollTop = processLog.scrollHeight;
                 return;
             }
-            if (event.event === "delta") {
-                if (activeStreamEl && event.agent === activeAgent) {
-                    activeStreamEl.textContent += event.text;
-                    processLog.scrollTop = processLog.scrollHeight;
-                }
-                return;
-            }
+            // В потоке могут быть непроверенные ссылки. Показываем только итоговый текст.
             if (event.event === "error") {
                 lastError = event.text;
                 const step = document.createElement("div");
@@ -814,72 +780,50 @@ document.addEventListener("DOMContentLoaded", () => {
                 const data = contentType.includes("application/json")
                     ? await response.json()
                     : {};
-                if (!response.ok) {
-                    appendMessage("assistant", data.error || `Ошибка сервера (${response.status})`, "error");
-                    return;
+                if (response.ok) {
+                    handleStreamEvent({ event: "session", session_id: data.session_id });
+                    finalData = data;
+                } else {
+                    lastError = data.error || `Ошибка сервера (${response.status})`;
                 }
-                const sources = Array.isArray(data.sources) ? data.sources : [];
-                const programs = Array.isArray(data.programs) ? data.programs : [];
-                const resultNode = appendMessage("assistant", data.reply || "Данных нет", "", sources);
-                if (programs.length > 0) {
-                    resultNode.querySelector("p").textContent = "Подобранные программы:";
-                    resultNode.insertBefore(
-                        buildProgramsTable(programs),
-                        resultNode.querySelector(".message-sources")
-                    );
-                    resultNode.appendChild(buildReplySource(data.reply));
-                }
-                renderSidebarSources(sources);
-                loadSessions();
-                return;
-            }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                let index;
-                while ((index = buffer.indexOf("\n\n")) !== -1) {
-                    const rawEvent = buffer.slice(0, index);
-                    buffer = buffer.slice(index + 2);
-                    const dataLine = rawEvent
-                        .split("\n")
-                        .find((line) => line.startsWith("data: "));
-                    if (!dataLine) continue;
-                    try {
-                        handleStreamEvent(JSON.parse(dataLine.slice(6)));
-                    } catch (_parseErr) {
-                        /* неполный JSON-чанк игнорируется */
+            } else {
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    let index;
+                    while ((index = buffer.indexOf("\n\n")) !== -1) {
+                        const rawEvent = buffer.slice(0, index);
+                        buffer = buffer.slice(index + 2);
+                        const dataLine = rawEvent
+                            .split("\n")
+                            .find((line) => line.startsWith("data: "));
+                        if (!dataLine) continue;
+                        try {
+                            handleStreamEvent(JSON.parse(dataLine.slice(6)));
+                        } catch (_parseErr) {
+                            /* неполный JSON-чанк игнорируется */
+                        }
                     }
                 }
             }
         } catch (_err) {
-            finalizeAssistant(
-                "Не удалось связаться с сервером"
-                + (_err && _err.message ? ` (${_err.message})` : "")
-                + ". Проверьте соединение."
-            );
-            input.disabled = false;
-            if (sendBtn) sendBtn.disabled = false;
-            input.focus();
-            return;
+            lastError = "Не удалось связаться с сервером. Проверьте соединение.";
         }
 
-        finalizeAssistant(
-            lastError
-                ? `Ошибка оркестратора: ${lastError}`
-                : finalData
-                    ? null
-                    : "Стрим завершился без финального ответа — ответ ассистента не получен."
-        );
+        finalizeAssistant(lastError || (finalData ? null : "Ответ не получен. Попробуйте ещё раз."));
         loadSessions();
         input.disabled = false;
+        form.classList.remove("sending");
+        sessionList.inert = false;
+        newChatBtn.disabled = false;
+        updateClearButton();
         if (sendBtn) {
             sendBtn.disabled = false;
         }
-        input.focus();
+        input.focus({ preventScroll: true });
     });
 });

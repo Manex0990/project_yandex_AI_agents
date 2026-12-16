@@ -1,8 +1,9 @@
-<article class="bento-card program-card" data-category="{{ program.category or 'none' }}">
+<article class="bento-card program-card" data-category="{{ program.category or 'none' }}"
+         style="--order: {{ [index - 1, 5] | min }}">
     <div class="program-top">
         <div>
             <div class="program-meta-line">
-                <span class="card-index">0{{ index }}</span>
+                <span class="card-index">{{ "%02d"|format(index) }}</span>
                 <span class="university-name">{{ program.university or 'Данных нет' }}</span>
             </div>
             {% if program.name %}<h2>{{ program.name }}</h2>{% endif %}
@@ -48,12 +49,15 @@
 
         <div class="metric">
             <span class="metric-label">Стоимость платного обучения в год</span>
-            {% if program.cost is not none %}
+            {% if program.price_range %}
+            <strong class="metric-value">{{ program.price_range[0] }}–{{ program.price_range[1] }} ₽</strong>
+            <span class="metric-note">тарифы {{ program.cost_year }} года по программам</span>
+            {% elif program.cost is defined and program.cost is not none %}
             <strong class="metric-value">{{ program.cost }} ₽</strong>
             {% if program.cost_basis == 'current' %}
             <span class="metric-note">официальный тариф {{ program.cost_year }} года</span>
             {% elif program.cost_year %}
-            <span class="metric-note">историческая цена {{ program.cost_year }} года</span>
+            <span class="metric-note">архивная цена {{ program.cost_year }} года</span>
             {% else %}
             <span class="metric-note">договорная основа</span>
             {% endif %}
@@ -70,6 +74,19 @@
         </summary>
 
         <div class="program-details-body">
+            {% if program.tariffs %}
+            <div class="details-block">
+                <span class="metric-label">Очное обучение · тарифы {{ program.cost_year }} года</span>
+                <ul class="conditions-list">
+                    {% for fee in program.tariffs %}
+                    <li>{{ fee.code }} · {{ fee.name }}{% if fee.section %} ({{ fee.section }}){% endif %}
+                        — <a href="{{ fee.url }}" target="_blank" rel="noopener noreferrer">{{ fee.rub }} ₽/год</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% elif program.cost_source %}
+            <a href="{{ program.cost_source }}" target="_blank" rel="noopener noreferrer">Источник цены за {{ program.cost_year }} год</a>
+            {% endif %}
             {% if program.conditions_unverified or program.id_coeff_unverified or program.warnings %}
             <div class="details-block warning-details-box">
                 <span class="metric-label">На что обратить внимание</span>
