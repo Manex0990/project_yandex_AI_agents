@@ -1205,6 +1205,20 @@ def _chat_citations(reply, sources, opinion):
     return text, used
 
 
+# Только самостоятельная просьба целиком, без цитат и общих вопросов.
+_PERSONAL_SELECTION = re.compile(
+    r"(?:пожалуйста[,\s]+)?(?:подбери(?:те)?|найди(?:те)?|посоветуй(?:те)?)"
+    r"\s+мне\s+(?:вуз(?:ы)?|университет(?:ы)?|программ[уы])"
+    r"(?:[,\s]+пожалуйста)?[.!?]*",
+    re.I,
+)
+_NO_PROFILE = re.compile(
+    r"\b(?:без|не\s+(?:учитывай(?:те)?|используй(?:те)?|бери(?:те)?|читай(?:те)?))"
+    r"\s+(?:(?:моего|мой|данных из|уч[её]та)\s+)*(?:профил[ья]|портфел[ья])\b",
+    re.I,
+)
+
+
 def chat_events(message, history):
     """Один маршрут для JSON и SSE. Портфель и каталог запрашиваются по смыслу."""
     from app.services import portfolio
@@ -1218,11 +1232,17 @@ def chat_events(message, history):
     yield {"event": "status", "agent": "Подборщик", "text": "уточняет задачу…"}
     plan = _chat_plan(context)
     action = plan.get("action")
+    personal = _PERSONAL_SELECTION.fullmatch(message.strip())
+    if action == "answer" and personal:
+        action = "programs"
     sources = []
     profile = {}
-    if action == "profile" or (
-        action in ("rules", "programs") and plan.get("use_profile") is True
-    ):
+    use_profile = (
+        action == "profile"
+        or (action == "programs" and plan.get("use_profile", True) is True)
+        or (action == "rules" and plan.get("use_profile") is True)
+    )
+    if use_profile and not _NO_PROFILE.search(message):
         profile = portfolio.read_portfolio() or {}
         saved = json.dumps(profile, ensure_ascii=False) if profile else "не заполнен"
         context += "\nПОРТФЕЛЬ:\n" + sanitizer.sanitize(saved)
@@ -1232,6 +1252,26 @@ def chat_events(message, history):
             filters = _chat_filters(profile, plan)
         except ValueError as error:
             yield {"event": "final", "reply": str(error), "sources": []}
+            return
+        if personal and not any(
+            filters.get(key)
+            for key in (
+                "ege_scores",
+                "city",
+                "cities",
+                "direction",
+                "max_tuition",
+                "funding",
+                "olympiads",
+                "individual_achievements",
+                "benefits",
+            )
+        ):
+            yield {
+                "event": "final",
+                "reply": "Уточните направление или предметы и баллы ЕГЭ.",
+                "sources": [],
+            }
             return
         result = {}
         for event in run_cycle_stream(message, portfolio=filters):

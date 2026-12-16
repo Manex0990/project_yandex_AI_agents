@@ -1393,3 +1393,55 @@ def test_multi_city_search_for_chat_and_cards(monkeypatch):
     assert orchestrator._chat_filters(profile, {"city": "Омск"})["cities"] == ["Омск"]
     assert profile["city"] == "Томск"
     assert orchestrator._chat_filters({}, {"cities": ["Уфа", "Пермь"]})["city"] == "Уфа"
+
+
+@pytest.mark.parametrize("action", ["answer", "programs"])
+@pytest.mark.parametrize(
+    "history", [[], [{"role": "assistant", "text": "Расскажите о себе."}]]
+)
+def test_personal_selection_reads_profile_before_asking(monkeypatch, action, history):
+    saved = {"cities": ["Москва", "Казань"], "ege_scores": {"Физика": 85}}
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: {"action": action})
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: saved)
+
+    def cycle(message, portfolio):
+        assert portfolio == saved
+        yield {"event": "final", "reply": "## СПИСОК\nВузы"}
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", cycle)
+    assert (
+        list(orchestrator.chat_events("Подбери мне вуз", history))[-1]["reply"]
+        == "Вузы"
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "flag"),
+    [
+        ("Подбери мне вуз без моего профиля", True),
+        ("Не используй портфель, найди программы", True),
+        ("Найди университет для друга", False),
+    ],
+)
+def test_selection_without_profile(monkeypatch, message, flag):
+    plan = {"action": "programs", "city": "Казань", "use_profile": flag}
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: plan)
+    monkeypatch.setattr(
+        "app.services.portfolio.read_portfolio", lambda: pytest.fail("лишнее чтение")
+    )
+
+    def cycle(message, portfolio):
+        assert portfolio == {"city": "Казань", "cities": ["Казань"]}
+        yield {"event": "final", "reply": "## СПИСОК\nКазань"}
+
+    monkeypatch.setattr(orchestrator, "run_cycle_stream", cycle)
+    assert list(orchestrator.chat_events(message, []))[-1]["reply"] == "Казань"
+
+
+def test_personal_selection_empty_profile(monkeypatch):
+    monkeypatch.setattr(orchestrator, "_chat_plan", lambda _: {"action": "programs"})
+    monkeypatch.setattr("app.services.portfolio.read_portfolio", lambda: None)
+    monkeypatch.setattr(
+        orchestrator, "run_cycle_stream", lambda *a, **k: pytest.fail("лишний подбор")
+    )
+    assert "ЕГЭ" in list(orchestrator.chat_events("Подбери мне вуз", []))[-1]["reply"]
