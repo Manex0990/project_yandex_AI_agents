@@ -249,7 +249,8 @@ def test_a16_full_match_ranks_chances(monkeypatch):
         option for option in result["options"] if option["competition"] == "общий"
     )
     assert general["ranking"]["category"] == "надёжные"
-    assert result["calls"].count("rank_chances") == 1
+    assert result["calls"].count("rank_chances") == 2
+    assert any(o["competition"] == "платное" for o in result["options"])
     assert not any(
         "rank_chances ещё не реализован" in notice for notice in result["notice"]
     )
@@ -393,7 +394,7 @@ def test_a17_achievements_with_quota(monkeypatch, tmp_path):
         return json.loads(json.dumps(FAKE_ADMISSION_PROGRAMS))
 
     def fake_calc_batch(jobs):
-        seen_achievements.extend(list(job.get("achievements") or ()) for job in jobs)
+        seen_achievements.extend((job["funding"], job["achievements"]) for job in jobs)
         return [
             {
                 "status": "ok",
@@ -418,7 +419,10 @@ def test_a17_achievements_with_quota(monkeypatch, tmp_path):
     )
     assert general["score"]["total"] == 247
     assert quota["confirmation"] == "conditional"
-    assert seen_achievements == [["gto", "honors_document"]]
+    assert seen_achievements == [
+        ("budget", ["gto", "honors_document"]),
+        ("paid", ["gto", "honors_document"]),
+    ]
 
 
 def test_round_limit_fourth_never_starts(monkeypatch, tmp_path):
@@ -1490,3 +1494,42 @@ def test_no_exams_skip_calculation(monkeypatch):
     assert result["options"][0]["score"]["total"] is None
     assert "calc_score" not in result["calls"]
     assert "rank_chances" not in result["calls"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "modes"),
+    [
+        ({"budget": True}, ["budget"]),
+        ({"budget": False}, ["budget", "paid"]),
+        ({"budget": True, "funding_preferences": ["paid"]}, ["paid"]),
+    ],
+)
+def test_funding_separates_search_score_and_ranking(monkeypatch, profile, modes):
+    calls = []
+
+    def search(**kwargs):
+        calls.append(("find", kwargs["budget"]))
+        return FAKE_ADMISSION_PROGRAMS
+
+    def calculate(jobs):
+        calls.extend(("score", j["funding"]) for j in jobs)
+        return [{"status": "ok", "total_score": 86} for j in jobs]
+
+    def rank(programs, scores, campaign, funding):
+        calls.append(("rank", funding))
+        return {}, 1
+
+    monkeypatch.setattr(orchestrator, "_find_programs", search)
+    monkeypatch.setattr(orchestrator, "_calc_score_batch", calculate)
+    monkeypatch.setattr(orchestrator, "_rank_chances_batch", rank)
+    profile["ege_scores"] = {"Физика": 86}
+    options = orchestrator.admission_routes("full_match", profile)["options"]
+    assert [o["competition"] for o in options] == [
+        "общий" if mode == "budget" else "платное" for mode in modes
+    ]
+    assert [v for k, v in calls if k == "find"] == [m == "budget" for m in modes]
+    assert [v for k, v in calls if k == "score"] == modes
+    assert [v for k, v in calls if k == "rank"] == modes
+    calls.clear()
+    orchestrator._tool_data_block(json.dumps(profile))
+    assert [v for k, v in calls if k == "rank"] == modes

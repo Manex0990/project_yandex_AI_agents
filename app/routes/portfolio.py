@@ -50,6 +50,7 @@ def portfolio():
         portfolio=saved or _EMPTY_PORTFOLIO,
         has_portfolio=saved is not None,
         cities=portfolio_store.selected_cities(saved or {}),
+        funding=portfolio_store.selected_funding(saved or {}),
         city_options=sorted({row["city"] for row in read_catalog() if row.get("city")}),
         ege_subjects=EGE_SUBJECTS,
     )

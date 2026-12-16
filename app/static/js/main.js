@@ -277,7 +277,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const cities = addCities();
         const directionEl = document.getElementById("portfolio-direction");
-        const budgetEl = document.getElementById("portfolio-budget");
+        const funding = document.getElementById("portfolio-budget")?.value || "budget";
         return {
             ...base,
             ege_scores: ege,
@@ -286,7 +286,8 @@ document.addEventListener("DOMContentLoaded", () => {
             cities,
             city: cities[0] || "",
             direction: (directionEl ? directionEl.value : "").trim(),
-            budget: budgetEl ? budgetEl.value !== "both" : true,
+            budget: funding === "budget",
+            funding_preferences: funding === "both" ? ["budget", "paid"] : [funding],
         };
     }
 

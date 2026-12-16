@@ -80,7 +80,7 @@
                 {% for label, value in [
                     ("Города обучения", cities|join(", ") or "Любой город"),
                     ("Направление", portfolio.direction or "Любое направление"),
-                    ("Финансирование", "Только бюджет" if portfolio.budget else "Бюджет и платное")
+                    ("Финансирование", "Бюджет и платное" if funding|length == 2 else ("Только платное" if "paid" in funding else "Только бюджет"))
                 ] %}
                 <div class="param-row">
                     <dt class="param-label">{{ label }}</dt>
@@ -115,8 +115,11 @@
                 <label class="form-field">
                     <span class="param-label">Финансирование</span>
                     <select id="portfolio-budget">
-                        <option value="budget" {% if portfolio.budget %}selected{% endif %}>Только бюджет</option>
-                        <option value="both" {% if not portfolio.budget %}selected{% endif %}>Бюджет и платное</option>
+                        <option value="budget" {% if funding == ["budget"] %}selected{% endif %}>Только бюджет</option>
+                        <option value="both" {% if funding|length == 2 %}selected{% endif %}>Бюджет и платное</option>
+                        {% if funding == ["paid"] %}
+                        <option value="paid" selected>Только платное</option>
+                        {% endif %}
                     </select>
                 </label>
             </div>
