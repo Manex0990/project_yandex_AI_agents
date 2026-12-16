@@ -10,13 +10,15 @@
         </div>
 
         <div class="program-badges">
-            {% if program.competition %}
+            {% if program.competition and program.category != 'bvi_possible' %}
             <span class="category-badge badge-empty">{{ program.competition }}</span>
             {% endif %}
             {% if program.category == 'reliable' %}
             <span class="category-badge badge-reliable">Надёжная</span>
             {% elif program.category == 'medium' %}
             <span class="category-badge badge-medium">Средняя</span>
+            {% elif program.category == 'bvi_possible' %}
+            <span class="category-badge badge-bvi">Возможно БВИ</span>
             {% elif program.category == 'ambitious' %}
             <span class="category-badge badge-ambitious">Амбициозная</span>
             {% else %}
@@ -38,12 +40,18 @@
 
     <div class="program-metrics">
         <div class="metric">
+            {% if program.category == 'bvi_possible' %}
+            <span class="metric-label">Основание поступления</span>
+            <strong class="metric-value">Диплом олимпиады</strong>
+            <span class="metric-note">Право на приём без экзаменов требует проверки</span>
+            {% else %}
             <span class="metric-label">Оценка шанса</span>
             {% if program.chance %}
             <strong class="metric-value">{{ program.chance }}</strong>
             <span class="metric-note">ориентир по статистике, не гарантия</span>
             {% else %}
             <strong class="metric-value empty">Данных нет</strong>
+            {% endif %}
             {% endif %}
         </div>
 
@@ -74,6 +82,21 @@
         </summary>
 
         <div class="program-details-body">
+            {% if program.bvi_notes %}
+            <div class="details-block">
+                <strong>Условия БВИ</strong>
+                <p>Проверьте профиль олимпиады, год и класс получения диплома.</p>
+                {% for note in program.bvi_notes %}
+                <p>{{ note.text }}</p>
+                {% for url in note.links %}
+                <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Правила, стр. {{ url.split('#page=')[-1] }}</a>
+                {% endfor %}
+                {% endfor %}
+                {% if program.chance %}
+                <p>Шансы в общем конкурсе без БВИ — {{ program.chance }}.</p>
+                {% endif %}
+            </div>
+            {% endif %}
             {% if program.tariffs %}
             <div class="details-block">
                 <span class="metric-label">Очное обучение · тарифы {{ program.cost_year }} года</span>

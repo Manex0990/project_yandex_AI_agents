@@ -820,3 +820,54 @@ def test_chat_table_survives_reload_and_keeps_first_row(client, monkeypatch):
     assert "<td>Физика</td>" in html and "<td>300 000 ₽</td>" in html
     assert "Ориентир по статистике." in html and 'data-page="с. 2"' in html
     assert "kind: programs" not in html and "**Программа**" not in html
+
+
+def test_bvi_note_does_not_change_general_chance(monkeypatch):
+    from app import orchestrator
+    from app.routes import programs
+
+    option = {
+        "university": 'Национальный исследовательский университет "МЭИ"',
+        "program": "Информатика и вычислительная техника",
+        "competition": "общий",
+        "ranking": {"category": "амбициозные"},
+    }
+    monkeypatch.setattr(
+        orchestrator, "admission_routes", lambda *_: {"options": [option]}
+    )
+    profile = {"olympiads": [{"name": "Шаг в Будущее", "result": "Призер"}]}
+    card = programs._selection(profile)["programs"][0]
+    assert card["category"] == "bvi_possible"
+    assert card["chance"] == "амбициозные"
+    assert "75 баллов" in card["bvi_notes"][0]["text"]
+    assert any(url.endswith("#page=87") for url in card["bvi_notes"][0]["links"])
+    assert not programs._bvi_notes({"olympiads": [{"name": "Шаг"}]})
+    assert not programs._bvi_notes({**profile, "campaign": 2025})
+    assert not programs._selection({})["programs"][0]["bvi_notes"]
+
+
+def test_possible_bvi_priority_and_badge():
+    from flask import render_template
+
+    from app import create_app
+    from app.routes.programs import _sort_cards
+
+    ambitious = {"category": "ambitious"}
+    bvi = {
+        "category": "bvi_possible",
+        "chance": "амбициозные",
+        "bvi_notes": [{"text": "Условия", "links": []}],
+    }
+    medium = {"category": "medium"}
+    reliable = {"category": "reliable"}
+    unknown = {"category": None}
+    cards = _sort_cards([unknown, ambitious, bvi, medium, reliable])
+    assert cards == [bvi, reliable, medium, ambitious, unknown]
+    with create_app().app_context():
+        html = render_template("program_card.html", program=bvi, index=3)
+        ordinary = render_template("program_card.html", program=ambitious, index=4)
+    assert "Возможно БВИ" in html and "Амбициозная" not in html
+    assert html.index("<details") < html.index("амбициозные")
+    assert 'data-category="bvi_possible"' in html
+    assert 'data-category="ambitious"' in ordinary
+    assert "badge-bvi" not in ordinary

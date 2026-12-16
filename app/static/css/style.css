@@ -62,6 +62,8 @@ summary.process-head::-webkit-details-marker {
     --cat-reliable-bg: #E7F2EE;
     --cat-medium: #A66E29;
     --cat-medium-bg: #F9EFE2;
+    --cat-bvi: #2359A6;
+    --cat-bvi-bg: #E5EFFD;
     --cat-ambitious: #A83E4B;
     --cat-ambitious-bg: #FBE9EB;
 
@@ -91,6 +93,8 @@ summary.process-head::-webkit-details-marker {
     --cat-reliable-bg: rgba(110, 196, 173, 0.14);
     --cat-medium: #E5B36E;
     --cat-medium-bg: rgba(229, 179, 110, 0.14);
+    --cat-bvi: #87B9FF;
+    --cat-bvi-bg: rgba(135, 185, 255, 0.14);
     --cat-ambitious: #E8828E;
     --cat-ambitious-bg: rgba(232, 130, 142, 0.14);
 }
@@ -1092,6 +1096,10 @@ color: var(--cat-reliable);
 .badge-medium {
 background-color: var(--cat-medium-bg);
 color: var(--cat-medium);
+}
+.badge-bvi, .filter-pill[data-filter="bvi_possible"].active {
+    background-color: var(--cat-bvi-bg);
+    color: var(--cat-bvi);
 }
 .badge-ambitious {
 background-color: var(--cat-ambitious-bg);

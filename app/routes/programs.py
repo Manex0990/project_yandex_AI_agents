@@ -23,7 +23,7 @@ _RANKING_CATEGORIES = {
     "амбициозные": "ambitious",
     "амбициозная": "ambitious",
 }
-_CATEGORY_ORDER = {"reliable": 0, "medium": 1, "ambitious": 2}
+_CATEGORY_ORDER = {"bvi_possible": 0, "reliable": 1, "medium": 2, "ambitious": 3}
 
 
 def _build_source_item(university, url, year=None, basis_label=None):
@@ -106,10 +106,40 @@ def _option_to_card(option):
 
 
 def _sort_cards(cards):
-    """Порядок от надёжных к амбициозным; без категории — в конце."""
-    return sorted(
-        cards, key=lambda card: _CATEGORY_ORDER.get(card.get("category") or "", 99)
-    )
+    """Порядок категорий совпадает с фильтрами на странице."""
+    return sorted(cards, key=lambda card: _CATEGORY_ORDER.get(card.get("category"), 99))
+
+
+def _bvi_notes(profile):
+    """Справка по конкретной олимпиаде. Не подтверждает право по названию."""
+    from app.mcp_server import olympiad_key, read_olympiads
+
+    names = {
+        olympiad_key(item["name"]).strip('"')
+        for item in profile.get("olympiads") or []
+        if isinstance(item, dict) and item.get("name")
+    }
+    if not names:
+        return {}
+    year = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
+    campaign = int(year[0]) if year else 2026
+    notes = {}
+    for row in read_olympiads():
+        if row["campaign"] != campaign or row["right"] != "БВИ":
+            continue
+        condition = olympiad_key(row["condition"])
+        if not any(f'"{name}"' in condition for name in names if name):
+            continue
+        key = (row["university"], row["program"])
+        links = [
+            f"{src['url']}#page={src['page']}"
+            for src in row["sources"]
+            if src.get("page") and (src.get("url") or "").startswith("https://")
+        ]
+        notes.setdefault(key, []).append(
+            {"text": row["condition"], "links": list(dict.fromkeys(links))}
+        )
+    return notes
 
 
 def _selection(profile):
@@ -123,6 +153,7 @@ def _selection(profile):
             "По фильтрам профиля совпадений не нашлось. Показаны варианты без фильтров."
         )
 
+    bvi = _bvi_notes(profile) if not filtered_note else {}
     seen = set()
     cards = []
     for option in result["options"]:
@@ -133,7 +164,12 @@ def _selection(profile):
         )
         if key not in seen:
             seen.add(key)
-            cards.append(_option_to_card(option))
+            card = _option_to_card(option)
+            if card["competition"] == "общий":
+                card["bvi_notes"] = bvi.get((card["university"], card["name"]), [])
+                if card["bvi_notes"]:
+                    card["category"] = "bvi_possible"
+            cards.append(card)
     return {
         "programs": _sort_cards(cards),
         "filtered_note": filtered_note,
