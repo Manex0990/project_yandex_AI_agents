@@ -2,7 +2,7 @@
 
 Абитуриент вводит баллы ЕГЭ и достижения, сравнивает программы по шансам и стоимости, а в чате уточняет условия приёма по документам вузов. Проект охватывает **60 вузов** в кампании 2026 года.
 
-[Презентация PDF](docs/presentation/Navigator.pdf) · [PowerPoint](docs/presentation/Navigator.pptx) · [Архитектура и проверки](docs/LOCAL_GUIDE.md) · [Источники](docs/SOURCES.md)
+[Скринкаст · 8:38, MP4](docs/presentation/Navigator-GLM.mp4) · [Презентация PDF](docs/presentation/Navigator.pdf) · [PowerPoint](docs/presentation/Navigator.pptx) · [Архитектура и проверки](docs/LOCAL_GUIDE.md) · [Источники](docs/SOURCES.md)
 
 ## Локальный запуск
 
