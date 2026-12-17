@@ -56,18 +56,25 @@ def main():
             continue
         if not rule["sources"]:
             errors.append(f"{label}: источник не указан")
-        if any(source["document"].startswith(("https://", "http://")) for source in rule["sources"]):
+        if any(
+            source["document"].startswith(("https://", "http://"))
+            for source in rule["sources"]
+        ):
             remote_unchecked += 1
         for source in rule["sources"]:
             if source["document"].startswith(("https://", "http://")):
                 continue
             path = ROOT / source["document"]
             if not path.is_file():
-                errors.append(f"{label}: локальный источник не найден: {source['document']}")
+                errors.append(
+                    f"{label}: локальный источник не найден: {source['document']}"
+                )
                 continue
             if path not in readers:
                 readers[path] = PdfReader(path)
-            if not isinstance(source["page"], int) or not 1 <= source["page"] <= len(readers[path].pages):
+            if not isinstance(source["page"], int) or not 1 <= source["page"] <= len(
+                readers[path].pages
+            ):
                 errors.append(f"{label}: неверная страница источника")
                 continue
             text = normalize(
@@ -94,7 +101,8 @@ def main():
                         rf"{re.escape(name)}\s*[-–—]\s*{minimum}\b", quote
                     ):
                         errors.append(
-                            f"{label}: минимум {subject} {minimum} не подтверждён цитатой"
+                            f"{label}: минимум {subject} {minimum} "
+                            "не подтверждён цитатой"
                         )
     for rule in rules:
         if rule["verification"] != "catalog":
@@ -114,7 +122,8 @@ def main():
         }
         if expected_programs != actual_programs:
             errors.append(
-                f"{rule['short']} {rule['program_code']}: представлены не все программы 2026 года"
+                f"{rule['short']} {rule['program_code']}: "
+                "представлены не все программы 2026 года"
             )
     errors = list(dict.fromkeys(errors))
     if errors:
@@ -122,9 +131,14 @@ def main():
         for error in errors:
             print(f"- {error}")
         raise SystemExit("Проверка правил приёма не пройдена")
-    print(f"Правил: {len(rules)}; цитат сверено с локальными PDF: {len(local_checked)}.")
+    print(
+        f"Правил: {len(rules)}; цитат сверено с локальными PDF: {len(local_checked)}."
+    )
     if remote_unchecked:
-        print(f"Не проверено: {remote_unchecked} правил с сетевыми источниками; локальные файлы не указаны.")
+        print(
+            f"Не проверено: {remote_unchecked} правил с сетевыми источниками; "
+            "локальные файлы не указаны."
+        )
         raise SystemExit(2)
     print("Расхождений нет.")
 

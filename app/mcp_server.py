@@ -3,7 +3,7 @@ import os
 import re
 import warnings
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import cache, wraps
 from inspect import signature
 from pathlib import Path
@@ -44,10 +44,10 @@ EGE_ALIASES = {
     "информатика и информационно-коммуникационные технологии (икт)": "информатика",
     "информатика и информационные технологии": "информатика",
     "математика": "математика (профильная)",
+    "математика (профиль)": "математика (профильная)",
     "профильная математика": "математика (профильная)",
     "математика профильная": "математика (профильная)",
     "математика профиль": "математика (профильная)",
-    "математика (профиль)": "математика (профильная)",
     "математика (профильный уровень)": "математика (профильная)",
     "математика профильного уровня": "математика (профильная)",
     "математика (профильный)": "математика (профильная)",
@@ -223,14 +223,12 @@ def condition_classes(condition):
 
 
 def olympiad_mention(condition, kind, olympiad):
-    text = normalize(condition)
+    text = olympiad_key(condition)
     if kind == "vseros":
         return bool(
-            re.search(
-                r"всероссийск\w*\s+олимпиад\w*\s+школьник\w*\b(?!\s*«)", text
-            )
+            re.search(r'всероссийск\w*\s+олимпиад\w*\s+школьник\w*\b(?!\s*")', text)
         )
-    if "перечень" in text:
+    if "перечень" in text and "школьников" not in text and '"' not in text:
         return True
     return bool(olympiad) and olympiad_key(olympiad) in olympiad_key(condition)
 
@@ -239,7 +237,7 @@ def olympiad_right_value(right):
     text = normalize(right)
     if text == "бви":
         return "bvi"
-    if text.startswith("100") or text.startswith("максимальное количество"):
+    if text.startswith(("100", "максимальное количество")):
         return "score_100"
     return None
 
@@ -277,8 +275,7 @@ def olympiad_rows(university, program_code, program):
         exact = [
             row
             for row in rows
-            if row.get("program")
-            and normalize(row["program"]) == normalize(program)
+            if row.get("program") and normalize(row["program"]) == normalize(program)
         ]
         if exact:
             return exact
@@ -305,8 +302,7 @@ def quota_places_records(university, program_code, program, quota, campaign):
         exact = [
             row
             for row in rows
-            if row.get("program")
-            and normalize(row["program"]) == normalize(program)
+            if row.get("program") and normalize(row["program"]) == normalize(program)
         ]
         rows = exact or [
             row
@@ -367,7 +363,6 @@ def quota_eligibility_condition(university, quota, program_code):
     return rules[0] if rules else None
 
 
-
 def normalize(text):
     return " ".join(text.casefold().replace("ё", "е").split())
 
@@ -380,7 +375,27 @@ def ege_subject_key(subject):
 
 
 def olympiad_key(name):
-    return normalize(name).replace("«", '"').replace("»", '"')
+    return normalize(name).translate(str.maketrans("«»“”„", '"' * 5))
+
+
+def olympiad_profile_matches(condition, profile):
+    """Профиль диплома не обязательно совпадает с подтверждающим ЕГЭ."""
+    subject = normalize(profile or "")
+    text = olympiad_key(condition)
+    if not subject:
+        return False
+    explicit = re.findall(r'профиль "([^"]+)"', text)
+    if explicit:
+        return subject in explicit
+    group = re.search(r"один из профилей \(([^)]+)\)", text)
+    if group:
+        return subject in {value.strip() for value in group[1].split(",")}
+    group = re.search(
+        r"(?:один из профилей|указанных вступительных испытаний) — ([^.]+)", text
+    )
+    if group:
+        return subject in {v.strip() for v in re.split("[,;]", group[1])}
+    return False
 
 
 def quota_check(
@@ -505,7 +520,9 @@ def rule_subject_options(program, funding):
         (program["university"], normalize(program["direction"])), ()
     )
     if program.get("program_code"):
-        coded = [rule for rule in rules if rule["program_code"] == program["program_code"]]
+        coded = [
+            rule for rule in rules if rule["program_code"] == program["program_code"]
+        ]
         rules = coded or rules
     return [
         {ege_subject_key(subject) for subject in option["subjects"]}
@@ -527,7 +544,10 @@ def passing_scores_for(program, funding, limit=10):
     order = {name: index for index, name in enumerate(PASSING_COMPETITIONS)}
     groups = sorted(
         rows,
-        key=lambda row: (order.get(row["competition"], len(order)), -row["passing_score"]),
+        key=lambda row: (
+            order.get(row["competition"], len(order)),
+            -row["passing_score"],
+        ),
     )
     return {
         "year": 2026,
@@ -546,11 +566,16 @@ def passing_scores_for(program, funding, limit=10):
 
 def mcp_outcome(result):
     if result.get("status") in {
-        "не подтверждено", "не допущен", "права нет",
-        "coefficient_unconfirmed", "route_unconfirmed",
+        "не подтверждено",
+        "не допущен",
+        "права нет",
+        "coefficient_unconfirmed",
+        "route_unconfirmed",
     }:
         return "refusal"
-    if result.get("results") and all(item.get("status") == "no_category" for item in result["results"]):
+    if result.get("results") and all(
+        item.get("status") == "no_category" for item in result["results"]
+    ):
         return "refusal"
     return "ok"
 
@@ -565,7 +590,7 @@ def write_mcp_log(tool, parameters, started, outcome):
                         "caller": "неизвестен",
                         "tool": tool,
                         "parameters": parameters,
-                        "time": datetime.now(timezone.utc).isoformat(),
+                        "time": datetime.now(UTC).isoformat(),
                         "duration_ms": round((perf_counter() - started) * 1000, 3),
                         "outcome": outcome,
                     },
@@ -596,7 +621,11 @@ def log_mcp_call(function):
             return result
         finally:
             MCP_CALL_ACTIVE.reset(token)
-            names = [name for index, name in enumerate(parameters) if index < len(args) or name in kwargs]
+            names = [
+                name
+                for index, name in enumerate(parameters)
+                if index < len(args) or name in kwargs
+            ]
             write_mcp_log(function.__name__, names, started, outcome)
 
     return logged
@@ -604,8 +633,12 @@ def log_mcp_call(function):
 
 async def log_mcp_request(ctx, call_next):
     tools = {
-        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
-        "rank_chances", "estimate_cost",
+        "find_programs",
+        "calc_score",
+        "check_eligibility",
+        "check_special_rights",
+        "rank_chances",
+        "estimate_cost",
     }
     params = ctx.params if isinstance(ctx.params, dict) else {}
     name = params.get("name")
@@ -619,7 +652,11 @@ async def log_mcp_request(ctx, call_next):
     token = MCP_CALL_ACTIVE.set(True)
     try:
         result = await call_next(ctx)
-        content = result.model_dump(by_alias=True) if hasattr(result, "model_dump") else result
+        content = (
+            result.model_dump(by_alias=True)
+            if hasattr(result, "model_dump")
+            else result
+        )
         if isinstance(content, dict) and not content.get("isError", False):
             outcome = mcp_outcome(content.get("structuredContent") or {})
         return result
@@ -705,7 +742,8 @@ def find_programs(
                     program,
                     admissions=admissions,
                     ege_match=ege_match,
-                    display_name=program["program"] or f"Группа направлений: {program['direction']}",
+                    display_name=program["program"]
+                    or f"Группа направлений: {program['direction']}",
                     latest_tuition=search_tuition(program, campaign),
                     passing_scores=passing_scores_for(program, funding),
                 )
@@ -742,8 +780,7 @@ def find_other_level_programs(
                 for entry in aliases
                 if normalize(university)
                 in {
-                    normalize(name)
-                    for name in [entry["university"], *entry["aliases"]]
+                    normalize(name) for name in [entry["university"], *entry["aliases"]]
                 }
             ),
             None,
@@ -773,6 +810,57 @@ def score_citation(rule, page, section):
         "section": section,
         "source": f"{rule['source']}#page={page}",
     }
+
+
+def _achievement_points(university, achievements, year, funding):
+    aliases = {
+        "гто": "gto",
+        "знак гто": "gto",
+        "значок гто": "gto",
+        "золотой знак гто": "gto",
+        "золотой значок гто": "gto",
+        "аттестат с отличием": "honors_document",
+    }
+    names = (normalize(code) for code in achievements or ())
+    codes = list(dict.fromkeys(aliases.get(name, name) for name in names))
+    name = normalize(university)
+    rule = next(
+        (
+            rule
+            for rule in read_achievement_scores()
+            if year == rule["year"]
+            and funding in rule["funding"]
+            and name
+            in {normalize(alias) for alias in [rule["university"], *rule["aliases"]]}
+        ),
+        None,
+    )
+    confirmed = rule["achievements"] if rule else {}
+    unconfirmed = [code for code in codes if code not in confirmed]
+    if rule is None or unconfirmed:
+        return rule, unconfirmed, [], None
+
+    best_by_group = {}
+    for code in codes:
+        achievement = confirmed[code]
+        group = achievement.get("group", code)
+        if (
+            group not in best_by_group
+            or achievement["points"] > best_by_group[group]["points"]
+        ):
+            best_by_group[group] = {
+                "achievement": code,
+                "points": achievement["points"],
+                "citation": score_citation(
+                    rule, achievement["page"], achievement["section"]
+                ),
+            }
+
+    breakdown = list(best_by_group.values())
+    achievement_score = min(
+        rule["cap"], sum(item["points"] for item in best_by_group.values())
+    )
+    return rule, [], breakdown, achievement_score
 
 
 @server.tool(
@@ -936,21 +1024,9 @@ def calc_score(
             "score": 100,
         }
 
-    codes = list(dict.fromkeys(normalize(code) for code in achievements or ()))
-    name = normalize(university)
-    rule = next(
-        (
-            rule
-            for rule in read_achievement_scores()
-            if year == rule["year"]
-            and funding in rule["funding"]
-            and name
-            in {normalize(alias) for alias in [rule["university"], *rule["aliases"]]}
-        ),
-        None,
+    rule, unconfirmed, breakdown, achievement_score = _achievement_points(
+        university, achievements, year, funding
     )
-    confirmed = rule["achievements"] if rule else {}
-    unconfirmed = [code for code in codes if code not in confirmed]
     if rule is None or unconfirmed:
         return {
             "status": "coefficient_unconfirmed",
@@ -970,30 +1046,10 @@ def calc_score(
             "caveats": [],
         }
 
-    best_by_group = {}
-    for code in codes:
-        achievement = confirmed[code]
-        group = achievement.get("group", code)
-        if (
-            group not in best_by_group
-            or achievement["points"] > best_by_group[group]["points"]
-        ):
-            best_by_group[group] = {
-                "achievement": code,
-                "points": achievement["points"],
-                "citation": score_citation(
-                    rule, achievement["page"], achievement["section"]
-                ),
-            }
-
-    breakdown = list(best_by_group.values())
     if replacement:
         breakdown.append(
             {"kind": "replacement", **replacement, "sources": right_sources}
         )
-    achievement_score = min(
-        rule["cap"], sum(item["points"] for item in best_by_group.values())
-    )
     ege_score = sum(ege_scores.values())
     result: ScoreResult = {
         "status": "ok",
@@ -1010,7 +1066,7 @@ def calc_score(
         "route": route_name,
         "competition": quota,
         "sources": right_sources
-        + [item["citation"] for item in best_by_group.values()]
+        + [item["citation"] for item in breakdown if "citation" in item]
         + [score_citation(rule, rule["cap_page"], rule["cap_section"])],
         "caveats": rights["caveats"] if admission_basis != "exams" else [],
     }
@@ -1240,9 +1296,7 @@ def check_eligibility(
             selected = dict(
                 selected,
                 subject_sets=list(options.values()),
-                sources=[
-                    source for rule in same_program for source in rule["sources"]
-                ],
+                sources=[source for rule in same_program for source in rule["sources"]],
             )
     if selected is None:
         sources = []
@@ -1315,9 +1369,15 @@ def check_eligibility(
                         f"{subject}: минимум не подтверждён, балл {actual}",
                     )
                 elif actual < minimum:
-                    status, detail = "fail", f"{subject}: балл {actual}, минимум {minimum}"
+                    status, detail = (
+                        "fail",
+                        f"{subject}: балл {actual}, минимум {minimum}",
+                    )
                 else:
-                    status, detail = "ok", f"{subject}: балл {actual}, минимум {minimum}"
+                    status, detail = (
+                        "ok",
+                        f"{subject}: балл {actual}, минимум {minimum}",
+                    )
                 option_checks.append(
                     {
                         "condition": f"минимум: {subject}",
@@ -1391,7 +1451,8 @@ def check_eligibility(
     caveats = list(caveats)
     if selected.get("competition") is None:
         caveats.append(
-            "Конкурс не указан в источнике: наличие мест на выбранном конкурсе требует проверки"
+            "Конкурс не указан в источнике: наличие мест "
+            "на выбранном конкурсе требует проверки"
         )
     if caveats:
         result["caveats"] = caveats
@@ -1428,22 +1489,24 @@ def read_fees():
     return json.loads(FEES_PATH.read_bytes())
 
 
-def fee_records(university, program_code, program):
+def fee_records(university, program_code, program, *, fees=None):
     rows = [
         row
-        for row in read_fees()
+        for row in (read_fees() if fees is None else fees)
         if row["university"] == university and row["program_code"] == program_code
     ]
     if program:
         exact = [
-            row for row in rows if normalize(row["program"]) == normalize(program)
+            row
+            for row in rows
+            if normalize(row.get("program") or "") == normalize(program)
         ]
         if exact:
             return exact
         rows = [
             row
             for row in rows
-            if normalize(row["program"]).startswith(normalize(program))
+            if normalize(row.get("program") or "").startswith(normalize(program))
         ]
     return rows
 
@@ -1453,7 +1516,8 @@ def search_tuition(program, campaign):
     name = program.get("program")
     if code and name:
         fees = [
-            fee for fee in fee_records(program["university"], code, name)
+            fee
+            for fee in fee_records(program["university"], code, name)
             if fee["year"] <= campaign
         ]
         if fees:
@@ -1513,7 +1577,8 @@ def estimate_cost(
         result["reason"] = "вуз не найден в каталоге"
         return result
     fees = [
-        fee for fee in fee_records(alias["university"], program_code, program)
+        fee
+        for fee in fee_records(alias["university"], program_code, program)
         if fee["year"] <= campaign
     ]
     if len(fees) > 1 and len({fee["amount_rub_per_year"] for fee in fees}) == 1:
@@ -1587,7 +1652,8 @@ def estimate_cost(
     for benefit in benefits or []:
         rule = next(
             (
-                item for item in rules
+                item
+                for item in rules
                 if item["code"] == benefit.get("code")
                 and item["university"] == alias["university"]
                 and item["campaign"] == campaign
@@ -1603,21 +1669,35 @@ def estimate_cost(
         else:
             requested_rules.append(rule)
             result["sources"].append(rule["source"])
-            if benefit.get("conditions_confirmed") is True and all(
-                rule.get(field)
-                for field in ("conditions", "period", "continuation", "compatibility", "source")
-            ) and all(rule["source"].get(field) for field in ("document", "page", "quote")):
+            if (
+                benefit.get("conditions_confirmed") is True
+                and all(
+                    rule.get(field)
+                    for field in (
+                        "conditions",
+                        "period",
+                        "continuation",
+                        "compatibility",
+                        "source",
+                    )
+                )
+                and all(
+                    rule["source"].get(field) for field in ("document", "page", "quote")
+                )
+            ):
                 eligible.append(rule)
             else:
                 result["conditional"].append(
-                    {**rule, "reason": "условия получения или продления не подтверждены"}
+                    {
+                        **rule,
+                        "reason": "условия получения или продления не подтверждены",
+                    }
                 )
     for index, rule in enumerate(requested_rules):
         for other in requested_rules[index + 1 :]:
-            if (
-                other["code"] in rule.get("compatibility", {}).get("incompatible", [])
-                or rule["code"] in other.get("compatibility", {}).get("incompatible", [])
-            ):
+            if other["code"] in rule.get("compatibility", {}).get(
+                "incompatible", []
+            ) or rule["code"] in other.get("compatibility", {}).get("incompatible", []):
                 for item in (rule, other):
                     if item not in result["incompatible"]:
                         result["incompatible"].append(item)
@@ -1689,8 +1769,7 @@ def passing_score_rows(university, candidate, campaign):
         return [
             row
             for row in rows
-            if row.get("profile")
-            and normalize(row["profile"]) == normalize(program)
+            if row.get("profile") and normalize(row["profile"]) == normalize(program)
         ]
     return rows
 
@@ -1714,6 +1793,27 @@ def apply_passing_score(result, university, candidate, score, campaign):
         result["reason"] = "несколько конкурсных групп с разными проходными баллами"
         return
     row = rows[0]
+    achievements = candidate.get("achievements")
+    if achievements:
+        if not isinstance(achievements, list) or not all(
+            isinstance(code, str) for code in achievements
+        ):
+            raise ValueError("Ожидается список кодов индивидуальных достижений")
+        rule, unknown, breakdown, points = _achievement_points(
+            university, achievements, campaign, candidate["funding"]
+        )
+        if points is None:
+            result["reason"] = "коэффициент ИД не подтверждён"
+            result["unconfirmed_achievements"] = unknown
+            return
+        result.update(
+            exam_score=score,
+            achievement_score=points,
+            achievement_breakdown=breakdown,
+            cap_citation=score_citation(rule, rule["cap_page"], rule["cap_section"]),
+        )
+        score += points
+        result["score"] = score
     delta = score - row["passing_score"]
     caveats = [
         "Проходной балл 2026 относится к конкурсной группе и не гарантирует зачисление",
@@ -1745,7 +1845,9 @@ def apply_passing_score(result, university, candidate, score, campaign):
     structured_output=True,
     description=(
         "Сравнить подтверждённый показатель с историческим средним баллом или "
-        "проходным баллом 2026. comparison_confirmed передают только после проверки "
+        "проходным баллом 2026. При наличии achievements в кандидате передайте "
+        "score без ИД: они учитываются только для проходного балла. "
+        "comparison_confirmed передают только после проверки "
         "одинакового конкурса, группы, состава испытаний, шкалы и финансирования."
     ),
 )
@@ -1851,11 +1953,13 @@ def rank_chances(
                         delta = score - historical["average_score"]
                         threshold = 0.5 if score_basis == "ege_per_subject" else 5
                         caveats = [
-                            "Сопоставимость группы и состава испытаний подтверждена вызывающей стороной"
+                            "Сопоставимость группы и состава испытаний "
+                            "подтверждена вызывающей стороной"
                         ]
                         if matched["granularity"] == "direction_group":
                             caveats.append(
-                                "Средний балл относится к укрупнённой группе, не к отдельной программе"
+                                "Средний балл относится к укрупнённой группе, "
+                                "не к отдельной программе"
                             )
                         result.update(
                             status="ok",
@@ -1921,16 +2025,14 @@ def olympiad_catalog_result(
         result["reason"] = "набор зависит от программы"
         result["programs"] = names
         return result
-    if not kind or not profile or not diploma:
+    if not kind or not (profile or "").strip() or not diploma:
         result["reason"] = "укажите вид, профиль и результат олимпиады"
         return result
     if kind == "list" and (not olympiad or not level):
         result["reason"] = "название или уровень олимпиады не указан"
         return result
     mentioned = [
-        row
-        for row in rows
-        if olympiad_mention(row["condition"], kind, olympiad)
+        row for row in rows if olympiad_mention(row["condition"], kind, olympiad)
     ]
     if not mentioned:
         result["reason"] = "олимпиада не упомянута в правилах программы"
@@ -1940,7 +2042,7 @@ def olympiad_catalog_result(
     }
     for row in mentioned:
         text = normalize(row["condition"])
-        if diploma not in condition_diploma(row["condition"]):
+        if not condition_diploma(row["condition"]).get(diploma):
             continue
         if kind == "list":
             levels = condition_levels(row["condition"])
@@ -1948,7 +2050,7 @@ def olympiad_catalog_result(
                 "i" * value for value in levels
             }:
                 continue
-        if normalize(profile) not in text:
+        if not olympiad_profile_matches(text, profile):
             continue
         classes = condition_classes(row["condition"])
         if classes and class_year is not None and class_year not in classes:
@@ -2181,9 +2283,7 @@ def check_special_rights(
             result["status"] = "право есть"
             result["right"] = quota
             result["reason"] = "основание квоты подтверждено вызывающей стороной"
-            seats = sum(
-                row["seats"] for row in places if row.get("seats") is not None
-            )
+            seats = sum(row["seats"] for row in places if row.get("seats") is not None)
             result["matches"] = [
                 {
                     "university": university,
@@ -2237,7 +2337,7 @@ def check_special_rights(
         result["reason"] = "набор зависит от программы"
         result["programs"] = names
         return result
-    if not kind or not profile or not diploma:
+    if not kind or not (profile or "").strip() or not diploma:
         result["reason"] = "укажите вид, профиль и результат олимпиады"
         return result
     if kind == "vseros" and stage == "региональный":
@@ -2404,10 +2504,14 @@ def check_special_rights(
                     {
                         "condition": "уровень олимпиады",
                         "status": "информационно",
-                        "detail": f"перечень № 521 относится к 2026/27; уровень диплома {olympiad_year} не подтверждён",
+                        "detail": f"перечень № 521 относится к 2026/27; "
+                        f"уровень диплома {olympiad_year} не подтверждён",
                     }
                 )
-                caveat = "исторический уровень не подтверждён: в корпусе только перечень 2026/27"
+                caveat = (
+                    "исторический уровень не подтверждён: "
+                    "в корпусе только перечень 2026/27"
+                )
                 if caveat not in result["caveats"]:
                     result["caveats"].append(caveat)
             state = (

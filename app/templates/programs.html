@@ -8,10 +8,7 @@
         <h1>Подбор <span class="title-accent">программ</span></h1>
     </div>
     <div class="editorial-actions">
-        <p class="lead-text">Программы выстроены по возрастанию конкурса: от надёжных к амбициозным.</p>
-        {% if is_demo %}
-        <span class="demo-pill">Демо-данные</span>
-        {% endif %}
+        <p class="lead-text">Сначала идут программы с возможным БВИ, затем надёжные, средние и амбициозные. Цены указаны за год очного обучения.</p>
     </div>
 </section>
 
@@ -23,9 +20,31 @@
     </div>
 </div>
 
-{% if filtered_note %}
-<div class="bento-card">
-    <p class="empty">{{ filtered_note }}</p>
+{% if not cached %}
+<section id="programs-loading" role="status" aria-live="polite">
+    <div class="loading-deck" aria-hidden="true">
+        <span></span><span></span>
+        <svg viewBox="0 0 96 68" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linejoin="round" stroke-linecap="round">
+            <path d="M24 28l24-11 24 11-24 11zM32 32v11q16 12 32 0V32M72 28v15"/>
+        </svg>
+    </div>
+    <h2>Подбираем программы</h2>
+    <p>Сверяем баллы и стоимость обучения с каталогом.</p>
+    <div class="loading-track" aria-hidden="true"></div>
+</section>
+{% endif %}
+
+{% set result = cached or load_selection() %}
+{% set programs = result.programs %}
+<div id="program-results">
+{% if result.failed %}
+<div class="bento-card notice-card" role="alert">
+    <p>Не удалось получить все данные каталога. <a href="/programs">Повторить подбор</a></p>
+</div>
+{% elif result.filtered_note %}
+<div class="bento-card notice-card">
+    <p class="empty">{{ result.filtered_note }}</p>
 </div>
 {% endif %}
 
@@ -33,10 +52,15 @@
 <div class="filter-bar" role="toolbar" aria-label="Фильтр программ по шансам">
     <div class="filter-pills" id="program-filters">
         <button type="button" class="filter-pill active" data-filter="all">Все</button>
+        <button type="button" class="filter-pill" data-filter="bvi_possible">Возможно БВИ</button>
         <button type="button" class="filter-pill" data-filter="reliable">Надёжные</button>
         <button type="button" class="filter-pill" data-filter="medium">Средние</button>
         <button type="button" class="filter-pill" data-filter="ambitious">Амбициозные</button>
     </div>
+    <label class="conditions-toggle">
+        <input id="show-conditions" type="checkbox" autocomplete="off" aria-controls="programs-list">
+        Предупреждения
+    </label>
     <span class="filter-counter" id="program-counter">Показано: {{ programs|length }}</span>
 </div>
 
@@ -48,11 +72,12 @@
 </div>
 
 <div class="bento-card empty-filter-state" id="programs-filter-empty" hidden>
-    <p class="empty">В выбранной категории программ нет.</p>
+    <p class="empty">Нет программ с такими фильтрами.</p>
 </div>
-{% else %}
+{% elif not result.failed %}
 <div class="bento-card">
     <p class="empty">Данных нет</p>
 </div>
 {% endif %}
+</div>
 {% endblock %}

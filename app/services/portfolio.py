@@ -5,7 +5,9 @@ from pathlib import Path
 
 from app.services import confirmations
 
-PORTFOLIO_PATH = Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
+PORTFOLIO_PATH = (
+    Path(__file__).resolve().parents[2] / "data" / "memory" / "portfolio.json"
+)
 
 PORTFOLIO_FIELDS = (
     "ege_scores",
@@ -13,9 +15,11 @@ PORTFOLIO_FIELDS = (
     "olympiads",
     "benefits",
     "budget",
-    "city",
-    "direction",
 )
+
+# city и direction пользователь может не указывать — он как раз ищет,
+# куда подходит по баллам (D-47); None и пустая строка — отсутствие
+PORTFOLIO_OPTIONAL_FIELDS = ("city", "direction")
 
 # типы льгот — фиксированный перечень; новая льгота — запись в DECISIONS.md
 BENEFIT_TYPES = ("special_right", "target_training", "special_quota")
@@ -38,13 +42,35 @@ OLYMPIAD_REQUIRED = {"name", "result"}
 OLYMPIAD_OPTIONAL = {"profile", "status", "year", "grade", "exam_to_confirm"}
 
 
-def validate_portfolio(data):
+def selected_funding(profile):
+    """Формы финансирования в портфеле v2 и в старой форме с флагом budget."""
+    preferences = profile.get("funding_preferences")
+    if preferences:
+        return [kind for kind in FUNDING_OPTIONS if kind in preferences]
+    return ["budget", "paid"] if profile.get("budget") is False else ["budget"]
+
+
+def selected_cities(profile):
+    """Города в порядке выбора, с поддержкой старого поля city."""
+    values = profile.get("cities") or [profile.get("city")]
+    cities = {}
+    for value in values:
+        if isinstance(value, str) and (name := " ".join(value.split())):
+            cities.setdefault(name.casefold().replace("ё", "е"), name)
+    return list(cities.values())
+
+
+def validate_portfolio(data, *, allow_legacy=False):
     """Возвращает список нарушений схемы портфеля; пустой список — данные валидны."""
     errors = []
     if not isinstance(data, dict):
         return ["портфель должен быть JSON-объектом"]
 
-    known = set(PORTFOLIO_FIELDS) | set(V2_FIELDS)
+    known = (
+        set(PORTFOLIO_FIELDS)
+        | set(V2_FIELDS)
+        | set(PORTFOLIO_OPTIONAL_FIELDS)
+    )
     for key in data:
         if key not in known:
             errors.append(
@@ -87,12 +113,18 @@ def validate_portfolio(data):
                 olympiad["result"], str
             ):
                 errors.append("олимпиада: name и result — строки")
+            if not allow_legacy and not all(
+                isinstance(olympiad.get(key), str) and olympiad[key].strip()
+                for key in ("name", "profile", "result")
+            ):
+                errors.append("Укажите название, предмет и результат олимпиады")
             for key in ("profile", "status", "exam_to_confirm"):
                 if key in olympiad and not isinstance(olympiad[key], str):
                     errors.append(f"олимпиада[{key}]: ожидалась строка")
             for key in ("year", "grade"):
                 if key in olympiad and (
-                    isinstance(olympiad[key], bool) or not isinstance(olympiad[key], int)
+                    isinstance(olympiad[key], bool)
+                    or not isinstance(olympiad[key], int)
                 ):
                     errors.append(f"олимпиада[{key}]: ожидалось целое число")
 
@@ -143,9 +175,10 @@ def validate_portfolio(data):
         errors.append("funding_preferences: ожидались значения budget или paid")
     if not isinstance(data.get("budget"), bool):
         errors.append("budget: ожидался true или false")
-    for key in ("city", "direction"):
-        if not isinstance(data.get(key), str):
-            errors.append(f"{key}: ожидалась строка")
+    for key in PORTFOLIO_OPTIONAL_FIELDS:
+        value = data.get(key)
+        if value is not None and not isinstance(value, str):
+            errors.append(f"{key}: ожидалась строка или null")
 
     return errors
 
@@ -158,7 +191,7 @@ def read_portfolio():
     if not text.strip():
         return None
     data = json.loads(text)
-    errors = validate_portfolio(data)
+    errors = validate_portfolio(data, allow_legacy=True)
     if errors:
         raise ValueError("портфель на диске не проходит схему: " + "; ".join(errors))
     return data
@@ -173,7 +206,9 @@ def write_portfolio(data, confirmed=False, actor="unknown"):
     confirmations.ensure_confirmed(confirmed, "write_portfolio")
     errors = validate_portfolio(data)
     if errors:
-        raise ValueError("портфель не проходит схему portfolio v1: " + "; ".join(errors))
+        raise ValueError(
+            "портфель не проходит схему portfolio v1: " + "; ".join(errors)
+        )
     PORTFOLIO_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
@@ -206,4 +241,3 @@ def update_portfolio_fields(updates, confirmed=False, actor="unknown"):
     PORTFOLIO_PATH.write_text(payload + "\n", encoding="utf-8")
     confirmations.log_confirmation(actor, "update_portfolio")
     return merged
-

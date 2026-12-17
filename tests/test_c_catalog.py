@@ -18,7 +18,10 @@ SCORE_CASE_EGE = {"Математика": 90, "Русский язык": 91, "И
         ("Математика (профиль)", "Математика (профильная)"),
         ("МАТЕМАТИКА (профильный уровень)", "Математика (профильная)"),
         ("Математика базового уровня", "Математика (базовая)"),
-        ("Информатика и информационно-коммуникационные технологии (ИКТ)", "Информатика"),
+        (
+            "Информатика и информационно-коммуникационные технологии (ИКТ)",
+            "Информатика",
+        ),
         ("Русский", "Русский язык"),
         ("Общество", "Обществознание"),
         ("Английский", "Английский язык"),
@@ -39,14 +42,20 @@ def test_form_math_alias_finds_programs_and_base_is_not_profile(tmp_path, monkey
     from app import mcp_server
 
     monkeypatch.setattr(mcp_server, "MCP_LOG_PATH", tmp_path / "calls.jsonl")
-    filters = {"city": "Москва", "direction": "Информатика и вычислительная техника", "limit": 100}
+    filters = {
+        "city": "Москва",
+        "direction": "Информатика и вычислительная техника",
+        "limit": 100,
+    }
     subjects = ["Математика (профиль)", "Физика", "Русский язык", "Информатика"]
     result = mcp_server.find_programs(**filters, ege_subjects=subjects)
     canonical = mcp_server.find_programs(
         **filters, ege_subjects=["Математика (профильная)", *subjects[1:]]
     )
     assert result["total"] > 0 and result == canonical
-    assert mcp_server.ege_subject_key("Математика (базовая)") != mcp_server.ege_subject_key(subjects[0])
+    assert mcp_server.ege_subject_key(
+        "Математика (базовая)"
+    ) != mcp_server.ege_subject_key(subjects[0])
     with pytest.raises(ValueError, match="каждый предмет"):
         mcp_server.calc_score("МГУ", {"Математика (профиль)": 80, "Математика": 90})
 
@@ -57,16 +66,27 @@ def test_form_math_alias_through_stdio():
 
     async def check():
         server = StdioServerParameters(
-            command=sys.executable, args=["-m", "app.mcp_server"],
-            cwd=ROOT, env=dict(os.environ),
+            command=sys.executable,
+            args=["-m", "app.mcp_server"],
+            cwd=ROOT,
+            env=dict(os.environ),
         )
         async with asyncio.timeout(30), stdio_client(server) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                result = await session.call_tool("find_programs", {
-                    "city": "Москва", "direction": "Информатика и вычислительная техника",
-                    "ege_subjects": ["Математика (профиль)", "Физика", "Русский язык", "Информатика"],
-                })
+                result = await session.call_tool(
+                    "find_programs",
+                    {
+                        "city": "Москва",
+                        "direction": "Информатика и вычислительная техника",
+                        "ege_subjects": [
+                            "Математика (профиль)",
+                            "Физика",
+                            "Русский язык",
+                            "Информатика",
+                        ],
+                    },
+                )
                 assert not result.is_error
                 assert result.structured_content["total"] > 0
 
@@ -237,18 +257,37 @@ def test_catalog_tools_over_stdio():
                 "find_programs", {"direction": "01.03.01", "limit": 1}
             )
             assert first.structured_content == expected
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 1
             record = json.loads(lines[0])
             assert record["tool"] == "find_programs" and record["outcome"] == "ok"
-            assert set(record) == {"caller", "tool", "parameters", "time", "duration_ms", "outcome"}
+            assert set(record) == {
+                "caller",
+                "tool",
+                "parameters",
+                "time",
+                "duration_ms",
+                "outcome",
+            }
             failed = await session.call_tool("find_programs", {"limit": 0})
             assert failed.is_error
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 2 and json.loads(lines[-1])["outcome"] == "error"
             invalid = await session.call_tool("find_programs", {"limit": "не число"})
             assert invalid.is_error
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             assert len(lines) == 3 and json.loads(lines[-1])["outcome"] == "error"
             assert "не число" not in lines[-1]
 
@@ -299,18 +338,39 @@ def test_catalog_tools_over_stdio():
             assert not route_score.is_error
             assert route_score.structured_content["route"] == "general"
 
-            before_cost = len(Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines())
+            before_cost = len(
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             cost = await session.call_tool(
                 "estimate_cost",
-                {"university": "СПбГУ", "program_code": "46.03.01", "program": "Археология"},
+                {
+                    "university": "СПбГУ",
+                    "program_code": "46.03.01",
+                    "program": "Археология",
+                },
             )
             assert not cost.is_error
             assert cost.structured_content["status"] == "ok"
-            lines = Path(os.environ["MCP_CALLS_PATH"]).read_text(encoding="utf-8").splitlines()
-            assert len(lines) == before_cost + 1 and json.loads(lines[-1])["outcome"] == "ok"
-            assert {"base", "applied", "conditional", "incompatible", "total", "sources", "caveats"} <= set(
-                cost.structured_content
+            lines = (
+                Path(os.environ["MCP_CALLS_PATH"])
+                .read_text(encoding="utf-8")
+                .splitlines()
             )
+            assert (
+                len(lines) == before_cost + 1
+                and json.loads(lines[-1])["outcome"] == "ok"
+            )
+            assert {
+                "base",
+                "applied",
+                "conditional",
+                "incompatible",
+                "total",
+                "sources",
+                "caveats",
+            } <= set(cost.structured_content)
 
             eligibility = await session.call_tool(
                 "check_eligibility",
@@ -551,7 +611,9 @@ def test_check_eligibility_profile_mismatch():
         "СПбГУ",
         "38.03.01",
         {"Математика": 80, "География": 70, "Русский язык": 85},
-        program="Экономика (с углубленным изучением экономики Китая и китайского языка)",
+        program=(
+            "Экономика (с углубленным изучением экономики Китая и китайского языка)"
+        ),
     )
     assert result["status"] == "не допущен"
 
@@ -906,6 +968,7 @@ def test_rank_chances_boundaries(monkeypatch, basis, difference, category):
         "admission_status": "допущен",
         "comparison_confirmed": True,
     }
+    candidate["achievements"] = ["gto"]
     result = mcp_server.rank_chances(70 + difference, basis, [candidate])
     entry = result["results"][0]
     assert entry["status"] == "ok" and entry["category"] == category
@@ -1021,7 +1084,7 @@ def test_rank_chances_rejects_mixed_scales(monkeypatch):
 def test_rank_chances_uses_passing_score_2026(monkeypatch):
     from app import mcp_server
 
-    monkeypatch.setattr(mcp_server, "read_catalog", lambda: [])
+    monkeypatch.setattr(mcp_server, "read_catalog", list)
     candidate = {
         "university": "Московский государственный университет имени М.В. Ломоносова",
         "direction": "Космические исследования и космонавтика",
@@ -1031,13 +1094,23 @@ def test_rank_chances_uses_passing_score_2026(monkeypatch):
         "admission_status": "допущен",
         "comparison_confirmed": True,
     }
-    entry = mcp_server.rank_chances(
-        366, "entrance_exam_sum", [candidate]
-    )["results"][0]
+    entry = mcp_server.rank_chances(366, "entrance_exam_sum", [candidate])["results"][0]
     assert entry["status"] == "ok" and entry["category"] == "надёжные"
     assert entry["basis"] == "passing_score_2026"
     assert entry["passing_score"] == 360 and entry["passing_year"] == 2026
     assert entry["source"].startswith("https://")
+
+    with_gto = dict(candidate, achievements=["золотой знак ГТО", "gto"])
+    rows = mcp_server.rank_chances(
+        363,
+        "entrance_exam_sum",
+        [candidate, with_gto, dict(candidate, achievements=["?"])],
+    )["results"]
+    assert [r["category"] for r in rows] == ["надёжные", "средние", None]
+    assert rows[0]["score"] == 365 and rows[0]["delta"] == 5
+    assert rows[0]["achievement_score"] == 2 and rows[0]["exam_score"] == 363
+    assert rows[0]["achievement_breakdown"][0]["citation"]["page"] == 21
+    assert rows[2]["unconfirmed_achievements"] == ["?"]
 
     ambiguous = dict(
         candidate,
@@ -1045,9 +1118,7 @@ def test_rank_chances_uses_passing_score_2026(monkeypatch):
         program="Построение систем искусственного интеллекта",
         program_code="01.03.02",
     )
-    entry = mcp_server.rank_chances(
-        420, "entrance_exam_sum", [ambiguous]
-    )["results"][0]
+    entry = mcp_server.rank_chances(420, "entrance_exam_sum", [ambiguous])["results"][0]
     assert entry["status"] == "no_category"
     assert "несколько конкурсных групп" in entry["reason"]
     assert len(entry["passing_options"]) > 1
@@ -1085,7 +1156,9 @@ def test_estimate_cost_lists_faculty_options():
 def test_find_programs_returns_passing_scores():
     from app.mcp_server import find_programs
 
-    result = find_programs(direction="01.03.01", city="Санкт-Петербург", funding="budget")
+    result = find_programs(
+        direction="01.03.01", city="Санкт-Петербург", funding="budget"
+    )
     groups = result["programs"][0]["passing_scores"]["groups"]
     assert groups[0]["competition"] == "Основные места в рамках КЦП"
     assert all(group["competition"] != "Платные места" for group in groups)
@@ -1094,8 +1167,12 @@ def test_find_programs_returns_passing_scores():
 def test_find_programs_returns_current_program_tuition():
     from app.mcp_server import find_programs
 
-    result = find_programs(city="Санкт-Петербург", direction="Археология", funding="paid")
-    program = next(item for item in result["programs"] if item["program"] == "Археология")
+    result = find_programs(
+        city="Санкт-Петербург", direction="Археология", funding="paid"
+    )
+    program = next(
+        item for item in result["programs"] if item["program"] == "Археология"
+    )
     assert program["latest_tuition"]["amount_rub_per_year"] == 342200
     assert program["latest_tuition"]["year"] == 2026
     assert program["latest_tuition"]["basis"] == "current"
@@ -1106,8 +1183,10 @@ def test_find_programs_uses_2026_rules_when_catalog_has_no_sets():
     from app.mcp_server import find_programs
 
     result = find_programs(
-        city="Казань", direction="Информатика и вычислительная техника",
-        ege_year=2026, ege_subjects=["Математика", "Русский язык", "Физика"],
+        city="Казань",
+        direction="Информатика и вычислительная техника",
+        ege_year=2026,
+        ege_subjects=["Математика", "Русский язык", "Физика"],
         funding="budget",
     )
     assert result["total"] >= 1
@@ -1133,7 +1212,9 @@ def test_find_programs_can_return_unconfirmed_and_historical_price():
 
     filters = {
         "ege_subjects": ["Русский язык", "Биология", "Химия"],
-        "city": "Москва", "direction": "Биология", "funding": "paid",
+        "city": "Москва",
+        "direction": "Биология",
+        "funding": "paid",
     }
     assert 1 not in {item["raex_rank"] for item in find_programs(**filters)["programs"]}
     result = find_programs(**filters, include_unconfirmed=True)
@@ -1151,7 +1232,9 @@ def test_find_programs_does_not_include_confirmed_mismatches():
     from app.mcp_server import find_programs
 
     result = find_programs(
-        city="Санкт-Петербург", direction="01.03.01", ege_year=2026,
+        city="Санкт-Петербург",
+        direction="01.03.01",
+        ege_year=2026,
         ege_subjects=["Русский язык", "Биология", "Химия"],
         include_unconfirmed=True,
     )
@@ -1162,7 +1245,9 @@ def test_find_programs_marks_old_ege_requirements_unconfirmed():
     from app.mcp_server import find_programs
 
     result = find_programs(
-        city="Санкт-Петербург", direction="50.03.03", ege_year=2026,
+        city="Санкт-Петербург",
+        direction="50.03.03",
+        ege_year=2026,
         include_unconfirmed=True,
     )
     old = next(item for item in result["programs"] if item["ege_subjects_year"] == 2024)
@@ -1173,7 +1258,8 @@ def test_cost_base_marks_real_historical_price():
     from app.mcp_server import cost_base, read_catalog
 
     entry = next(
-        item for item in read_catalog()
+        item
+        for item in read_catalog()
         if item["university"] == "Санкт-Петербургский государственный университет"
         and cost_base(item, 2026) is not None
     )
@@ -1203,7 +1289,10 @@ def test_mcp_log_has_no_input(tmp_path, monkeypatch):
     assert entries[0]["parameters"] == ["university", "ege_scores", "achievements"]
     assert entries[2]["parameters"] == ["limit"]
     text = log_path.read_text(encoding="utf-8")
-    assert all(value not in text for value in ("secret_input", "secret_test_key", "МГУ", "Математика"))
+    assert all(
+        value not in text
+        for value in ("secret_input", "secret_test_key", "МГУ", "Математика")
+    )
 
 
 def test_log_all_tools_and_nested_call(tmp_path, monkeypatch):
@@ -1218,17 +1307,35 @@ def test_log_all_tools_and_nested_call(tmp_path, monkeypatch):
     mcp_server.rank_chances(None, None, [])
     mcp_server.estimate_cost("СПбГУ", "46.03.01", "Археология")
     mcp_server.calc_score(
-        "СПбГУ", {}, admission_basis="bvi", program_code="01.03.02",
+        "СПбГУ",
+        {},
+        admission_basis="bvi",
+        program_code="01.03.02",
         program="Современное программирование",
-        olympiad={"kind": "vseros", "stage": "заключительный", "profile": "Математика",
-                  "diploma": "winner", "olympiad_year": 2023},
+        olympiad={
+            "kind": "vseros",
+            "stage": "заключительный",
+            "profile": "Математика",
+            "diploma": "winner",
+            "olympiad_year": 2023,
+        },
     )
-    entries = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert [entry["tool"] for entry in entries] == [
-        "find_programs", "calc_score", "check_eligibility", "check_special_rights",
-        "rank_chances", "estimate_cost", "calc_score",
+    entries = [
+        json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
     ]
-    assert all(entry["caller"] == "неизвестен" and entry["duration_ms"] >= 0 for entry in entries)
+    assert [entry["tool"] for entry in entries] == [
+        "find_programs",
+        "calc_score",
+        "check_eligibility",
+        "check_special_rights",
+        "rank_chances",
+        "estimate_cost",
+        "calc_score",
+    ]
+    assert all(
+        entry["caller"] == "неизвестен" and entry["duration_ms"] >= 0
+        for entry in entries
+    )
 
 
 def test_logging_failure_does_not_change_answer(tmp_path, monkeypatch):
@@ -1305,7 +1412,10 @@ def test_bvi_diploma_is_not_counted_as_achievement():
         route="bvi",
         olympiad={
             "kind": "list",
-            "olympiad": "Олимпиада школьников Санкт-Петербургского государственного университета",
+            "olympiad": (
+                "Олимпиада школьников Санкт-Петербургского "
+                "государственного университета"
+            ),
             "profile": "Математика",
             "level": "I",
             "diploma": "winner",
@@ -1332,7 +1442,10 @@ def test_eligibility_uses_confirmed_olympiad_right():
     args = {
         "university": "СПбГУ",
         "program_code": "01.03.02",
-        "program": "Современное программирование (с дополнительной квалификацией «Программист»)",
+        "program": (
+            "Современное программирование "
+            "(с дополнительной квалификацией «Программист»)"
+        ),
         "olympiad": olympiad,
     }
     bvi = check_eligibility(**args, scores={}, admission_basis="bvi")
@@ -1444,3 +1557,12 @@ def test_quota_basis_citations_match_pdf():
         for source in rule["sources"]:
             page = PdfReader(ROOT / source["document"]).pages[source["page"] - 1]
             assert normalize(source["quote"]) in normalize(page.extract_text() or "")
+
+
+def test_profile_is_not_a_confirmation_exam():
+    from app.mcp_server import olympiad_profile_matches
+
+    text = "Профиль «экономика», предмет «математика»."
+    assert olympiad_profile_matches(text, "Экономика")
+    for subject in ("математика", "экон", "", "  "):
+        assert not olympiad_profile_matches(text, subject)

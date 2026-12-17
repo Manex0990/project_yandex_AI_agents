@@ -22,14 +22,25 @@ def test_portfolio_example_valid():
     assert validate_portfolio(portfolio_example()) == []
 
 
+def test_portfolio_without_city_and_direction_valid():
+    """Город и направление необязательны (D-47): пользователь ищет, куда подходит."""
+    data = portfolio_example()
+    data.pop("city", None)
+    data.pop("direction", None)
+    assert validate_portfolio(data) == []
+    data.update(city=None, direction=None)
+    assert validate_portfolio(data) == []
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
         lambda data: data["benefits"].append("bonus_points"),
         lambda data: data.update(status="черновик"),
         lambda data: data["ege_scores"].update({"математика": "78"}),
+        lambda data: data.update(city=123),
     ],
-    ids=["unknown_benefit", "unknown_field", "score_not_int"],
+    ids=["unknown_benefit", "unknown_field", "score_not_int", "city_not_string"],
 )
 def test_broken_portfolio_rejected(mutation):
     data = portfolio_example()
@@ -93,7 +104,9 @@ def test_confirmed_write_logged(monkeypatch, tmp_path):
     monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
     monkeypatch.setattr(confirmations, "LOG_PATH", log)
     portfolio.write_portfolio(portfolio_example(), confirmed=True, actor="абитуриент")
-    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    records = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
     assert records == [
         {"who": "абитуриент", "when": records[0]["when"], "what": "write_portfolio"}
     ]
@@ -232,3 +245,14 @@ def test_m15_profile_extended_between_messages(monkeypatch, tmp_path):
     with pytest.raises(ConfirmationRequired):
         portfolio.update_portfolio_fields({"campaign": "приём 2028"})
 
+
+def test_legacy_olympiad_requires_profile_on_save(monkeypatch, tmp_path):
+    path = tmp_path / "legacy.json"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    data = portfolio_example()
+    data["olympiads"][0].pop("profile")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert portfolio.read_portfolio() == data
+    assert validate_portfolio(data)
+    data["olympiads"][0]["profile"] = "  "
+    assert validate_portfolio(data)

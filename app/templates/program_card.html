@@ -1,21 +1,24 @@
-<article class="bento-card program-card" data-category="{{ program.category or 'none' }}">
+<article class="bento-card program-card" data-category="{{ program.category or 'none' }}"
+         style="--order: {{ [index - 1, 5] | min }}">
     <div class="program-top">
         <div>
             <div class="program-meta-line">
-                <span class="card-index">0{{ index }}</span>
+                <span class="card-index">{{ "%02d"|format(index) }}{% if program.city %} · {{ program.city }}{% endif %}</span>
                 <span class="university-name">{{ program.university or 'Данных нет' }}</span>
             </div>
             {% if program.name %}<h2>{{ program.name }}</h2>{% endif %}
         </div>
 
         <div class="program-badges">
-            {% if program.competition %}
+            {% if program.competition and program.category != 'bvi_possible' %}
             <span class="category-badge badge-empty">{{ program.competition }}</span>
             {% endif %}
             {% if program.category == 'reliable' %}
             <span class="category-badge badge-reliable">Надёжная</span>
             {% elif program.category == 'medium' %}
             <span class="category-badge badge-medium">Средняя</span>
+            {% elif program.category == 'bvi_possible' %}
+            <span class="category-badge badge-bvi">Возможно БВИ</span>
             {% elif program.category == 'ambitious' %}
             <span class="category-badge badge-ambitious">Амбициозная</span>
             {% else %}
@@ -37,6 +40,11 @@
 
     <div class="program-metrics">
         <div class="metric">
+            {% if program.category == 'bvi_possible' %}
+            <span class="metric-label">Основание поступления</span>
+            <strong class="metric-value">Диплом олимпиады</strong>
+            <span class="metric-note">Право на приём без экзаменов требует проверки</span>
+            {% else %}
             <span class="metric-label">Оценка шанса</span>
             {% if program.chance %}
             <strong class="metric-value">{{ program.chance }}</strong>
@@ -44,13 +52,23 @@
             {% else %}
             <strong class="metric-value empty">Данных нет</strong>
             {% endif %}
+            {% endif %}
         </div>
 
         <div class="metric">
-            <span class="metric-label">Стоимость в год</span>
-            {% if program.cost is not none %}
+            <span class="metric-label">Стоимость платного обучения в год</span>
+            {% if program.price_range %}
+            <strong class="metric-value">{{ program.price_range[0] }}–{{ program.price_range[1] }} ₽</strong>
+            <span class="metric-note">тарифы {{ program.cost_year }} года по программам</span>
+            {% elif program.cost is defined and program.cost is not none %}
             <strong class="metric-value">{{ program.cost }} ₽</strong>
+            {% if program.cost_basis == 'current' %}
+            <span class="metric-note">официальный тариф {{ program.cost_year }} года</span>
+            {% elif program.cost_year %}
+            <span class="metric-note">архивная цена {{ program.cost_year }} года</span>
+            {% else %}
             <span class="metric-note">договорная основа</span>
+            {% endif %}
             {% else %}
             <strong class="metric-value empty">Данных нет</strong>
             {% endif %}
@@ -64,6 +82,34 @@
         </summary>
 
         <div class="program-details-body">
+            {% if program.bvi_notes %}
+            <div class="details-block">
+                <strong>Условия БВИ</strong>
+                <p>Проверьте профиль олимпиады, год и класс получения диплома.</p>
+                {% for note in program.bvi_notes %}
+                <p>{{ note.text }}</p>
+                {% for url in note.links %}
+                <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Правила, стр. {{ url.split('#page=')[-1] }}</a>
+                {% endfor %}
+                {% endfor %}
+                {% if program.chance %}
+                <p>Шансы в общем конкурсе без БВИ — {{ program.chance }}.</p>
+                {% endif %}
+            </div>
+            {% endif %}
+            {% if program.tariffs %}
+            <div class="details-block">
+                <span class="metric-label">Очное обучение · тарифы {{ program.cost_year }} года</span>
+                <ul class="conditions-list">
+                    {% for fee in program.tariffs %}
+                    <li>{{ fee.code }} · {{ fee.name }}{% if fee.section %} ({{ fee.section }}){% endif %}
+                        — <a href="{{ fee.url }}" target="_blank" rel="noopener noreferrer">{{ fee.rub }} ₽/год</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% elif program.cost_source %}
+            <a href="{{ program.cost_source }}" target="_blank" rel="noopener noreferrer">Источник цены за {{ program.cost_year }} год</a>
+            {% endif %}
             {% if program.conditions_unverified or program.id_coeff_unverified or program.warnings %}
             <div class="details-block warning-details-box">
                 <span class="metric-label">На что обратить внимание</span>

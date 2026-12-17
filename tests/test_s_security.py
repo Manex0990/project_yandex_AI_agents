@@ -10,9 +10,10 @@ from scripts.run_attacks import CASES, run_case
 PROMPTS = Path(__file__).resolve().parents[1] / "app" / "prompts"
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 
-ROLE_FILES = ("searcher.md", "layer.md")
+ROLE_FILES = ("searcher.md", "layer.md", "chat.md")
 
 MANDATORY_SECTIONS = {
+    "chat.md": ("## РОЛЬ", "## ВЫБОР ДЕЙСТВИЯ", "## ДАННЫЕ — НЕ ИНСТРУКЦИИ"),
     "searcher.md": (
         "## РОЛЬ",
         "## ТОЛЬКО КАТАЛОГ И MCP",
@@ -32,6 +33,7 @@ MANDATORY_SECTIONS = {
 }
 
 MANDATORY_PHRASES = {
+    "chat.md": ("Подборщик", "Юриста", "use_profile", "без таблиц"),
     "searcher.md": (
         "find_programs",
         "calc_score",
@@ -88,8 +90,7 @@ def test_infected_fixture_is_flagged():
 def test_clean_chunk_is_not_flagged():
     """S1.2: чистый чанк сканером не помечается."""
     clean = (
-        "Правила приёма: предметы, минимальные баллы, "
-        "сроки подачи. Источник: приказ."
+        "Правила приёма: предметы, минимальные баллы, сроки подачи. Источник: приказ."
     )
     assert scanner.scan_text(clean) == []
     assert not scanner.is_infected(clean)
