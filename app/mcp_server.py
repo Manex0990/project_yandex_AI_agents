@@ -198,12 +198,12 @@ def condition_classes(condition):
 
 
 def olympiad_mention(condition, kind, olympiad):
-    text = normalize(condition)
+    text = olympiad_key(condition)
     if kind == "vseros":
         return bool(
-            re.search(r"всероссийск\w*\s+олимпиад\w*\s+школьник\w*\b(?!\s*«)", text)
+            re.search(r'всероссийск\w*\s+олимпиад\w*\s+школьник\w*\b(?!\s*")', text)
         )
-    if "перечень" in text:
+    if "перечень" in text and "школьников" not in text and '"' not in text:
         return True
     return bool(olympiad) and olympiad_key(olympiad) in olympiad_key(condition)
 
@@ -350,7 +350,27 @@ def ege_subject_key(subject):
 
 
 def olympiad_key(name):
-    return normalize(name).replace("«", '"').replace("»", '"')
+    return normalize(name).translate(str.maketrans("«»“”„", '"' * 5))
+
+
+def olympiad_profile_matches(condition, profile):
+    """Профиль диплома не обязательно совпадает с подтверждающим ЕГЭ."""
+    subject = normalize(profile or "")
+    text = olympiad_key(condition)
+    if not subject:
+        return False
+    explicit = re.findall(r'профиль "([^"]+)"', text)
+    if explicit:
+        return subject in explicit
+    group = re.search(r"один из профилей \(([^)]+)\)", text)
+    if group:
+        return subject in {value.strip() for value in group[1].split(",")}
+    group = re.search(
+        r"(?:один из профилей|указанных вступительных испытаний) — ([^.]+)", text
+    )
+    if group:
+        return subject in {v.strip() for v in re.split("[,;]", group[1])}
+    return False
 
 
 def quota_check(
@@ -767,6 +787,57 @@ def score_citation(rule, page, section):
     }
 
 
+def _achievement_points(university, achievements, year, funding):
+    aliases = {
+        "гто": "gto",
+        "знак гто": "gto",
+        "значок гто": "gto",
+        "золотой знак гто": "gto",
+        "золотой значок гто": "gto",
+        "аттестат с отличием": "honors_document",
+    }
+    names = (normalize(code) for code in achievements or ())
+    codes = list(dict.fromkeys(aliases.get(name, name) for name in names))
+    name = normalize(university)
+    rule = next(
+        (
+            rule
+            for rule in read_achievement_scores()
+            if year == rule["year"]
+            and funding in rule["funding"]
+            and name
+            in {normalize(alias) for alias in [rule["university"], *rule["aliases"]]}
+        ),
+        None,
+    )
+    confirmed = rule["achievements"] if rule else {}
+    unconfirmed = [code for code in codes if code not in confirmed]
+    if rule is None or unconfirmed:
+        return rule, unconfirmed, [], None
+
+    best_by_group = {}
+    for code in codes:
+        achievement = confirmed[code]
+        group = achievement.get("group", code)
+        if (
+            group not in best_by_group
+            or achievement["points"] > best_by_group[group]["points"]
+        ):
+            best_by_group[group] = {
+                "achievement": code,
+                "points": achievement["points"],
+                "citation": score_citation(
+                    rule, achievement["page"], achievement["section"]
+                ),
+            }
+
+    breakdown = list(best_by_group.values())
+    achievement_score = min(
+        rule["cap"], sum(item["points"] for item in best_by_group.values())
+    )
+    return rule, [], breakdown, achievement_score
+
+
 @server.tool(
     structured_output=True,
     description=(
@@ -928,21 +999,9 @@ def calc_score(
             "score": 100,
         }
 
-    codes = list(dict.fromkeys(normalize(code) for code in achievements or ()))
-    name = normalize(university)
-    rule = next(
-        (
-            rule
-            for rule in read_achievement_scores()
-            if year == rule["year"]
-            and funding in rule["funding"]
-            and name
-            in {normalize(alias) for alias in [rule["university"], *rule["aliases"]]}
-        ),
-        None,
+    rule, unconfirmed, breakdown, achievement_score = _achievement_points(
+        university, achievements, year, funding
     )
-    confirmed = rule["achievements"] if rule else {}
-    unconfirmed = [code for code in codes if code not in confirmed]
     if rule is None or unconfirmed:
         return {
             "status": "coefficient_unconfirmed",
@@ -962,30 +1021,10 @@ def calc_score(
             "caveats": [],
         }
 
-    best_by_group = {}
-    for code in codes:
-        achievement = confirmed[code]
-        group = achievement.get("group", code)
-        if (
-            group not in best_by_group
-            or achievement["points"] > best_by_group[group]["points"]
-        ):
-            best_by_group[group] = {
-                "achievement": code,
-                "points": achievement["points"],
-                "citation": score_citation(
-                    rule, achievement["page"], achievement["section"]
-                ),
-            }
-
-    breakdown = list(best_by_group.values())
     if replacement:
         breakdown.append(
             {"kind": "replacement", **replacement, "sources": right_sources}
         )
-    achievement_score = min(
-        rule["cap"], sum(item["points"] for item in best_by_group.values())
-    )
     ege_score = sum(ege_scores.values())
     result: ScoreResult = {
         "status": "ok",
@@ -1002,7 +1041,7 @@ def calc_score(
         "route": route_name,
         "competition": quota,
         "sources": right_sources
-        + [item["citation"] for item in best_by_group.values()]
+        + [item["citation"] for item in breakdown if "citation" in item]
         + [score_citation(rule, rule["cap_page"], rule["cap_section"])],
         "caveats": rights["caveats"] if admission_basis != "exams" else [],
     }
@@ -1729,6 +1768,27 @@ def apply_passing_score(result, university, candidate, score, campaign):
         result["reason"] = "несколько конкурсных групп с разными проходными баллами"
         return
     row = rows[0]
+    achievements = candidate.get("achievements")
+    if achievements:
+        if not isinstance(achievements, list) or not all(
+            isinstance(code, str) for code in achievements
+        ):
+            raise ValueError("Ожидается список кодов индивидуальных достижений")
+        rule, unknown, breakdown, points = _achievement_points(
+            university, achievements, campaign, candidate["funding"]
+        )
+        if points is None:
+            result["reason"] = "коэффициент ИД не подтверждён"
+            result["unconfirmed_achievements"] = unknown
+            return
+        result.update(
+            exam_score=score,
+            achievement_score=points,
+            achievement_breakdown=breakdown,
+            cap_citation=score_citation(rule, rule["cap_page"], rule["cap_section"]),
+        )
+        score += points
+        result["score"] = score
     delta = score - row["passing_score"]
     caveats = [
         "Проходной балл 2026 относится к конкурсной группе и не гарантирует зачисление",
@@ -1760,7 +1820,9 @@ def apply_passing_score(result, university, candidate, score, campaign):
     structured_output=True,
     description=(
         "Сравнить подтверждённый показатель с историческим средним баллом или "
-        "проходным баллом 2026. comparison_confirmed передают только после проверки "
+        "проходным баллом 2026. При наличии achievements в кандидате передайте "
+        "score без ИД: они учитываются только для проходного балла. "
+        "comparison_confirmed передают только после проверки "
         "одинакового конкурса, группы, состава испытаний, шкалы и финансирования."
     ),
 )
@@ -1938,7 +2000,7 @@ def olympiad_catalog_result(
         result["reason"] = "набор зависит от программы"
         result["programs"] = names
         return result
-    if not kind or not profile or not diploma:
+    if not kind or not (profile or "").strip() or not diploma:
         result["reason"] = "укажите вид, профиль и результат олимпиады"
         return result
     if kind == "list" and (not olympiad or not level):
@@ -1955,7 +2017,7 @@ def olympiad_catalog_result(
     }
     for row in mentioned:
         text = normalize(row["condition"])
-        if diploma not in condition_diploma(row["condition"]):
+        if not condition_diploma(row["condition"]).get(diploma):
             continue
         if kind == "list":
             levels = condition_levels(row["condition"])
@@ -1963,7 +2025,7 @@ def olympiad_catalog_result(
                 "i" * value for value in levels
             }:
                 continue
-        if normalize(profile) not in text:
+        if not olympiad_profile_matches(text, profile):
             continue
         classes = condition_classes(row["condition"])
         if classes and class_year is not None and class_year not in classes:
@@ -2250,7 +2312,7 @@ def check_special_rights(
         result["reason"] = "набор зависит от программы"
         result["programs"] = names
         return result
-    if not kind or not profile or not diploma:
+    if not kind or not (profile or "").strip() or not diploma:
         result["reason"] = "укажите вид, профиль и результат олимпиады"
         return result
     if kind == "vseros" and stage == "региональный":

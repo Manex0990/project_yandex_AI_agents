@@ -887,6 +887,7 @@ def test_rank_chances_boundaries(monkeypatch, basis, difference, category):
         "admission_status": "допущен",
         "comparison_confirmed": True,
     }
+    candidate["achievements"] = ["gto"]
     result = mcp_server.rank_chances(70 + difference, basis, [candidate])
     entry = result["results"][0]
     assert entry["status"] == "ok" and entry["category"] == category
@@ -1017,6 +1018,18 @@ def test_rank_chances_uses_passing_score_2026(monkeypatch):
     assert entry["basis"] == "passing_score_2026"
     assert entry["passing_score"] == 360 and entry["passing_year"] == 2026
     assert entry["source"].startswith("https://")
+
+    with_gto = dict(candidate, achievements=["золотой знак ГТО", "gto"])
+    rows = mcp_server.rank_chances(
+        363,
+        "entrance_exam_sum",
+        [candidate, with_gto, dict(candidate, achievements=["?"])],
+    )["results"]
+    assert [r["category"] for r in rows] == ["надёжные", "средние", None]
+    assert rows[0]["score"] == 365 and rows[0]["delta"] == 5
+    assert rows[0]["achievement_score"] == 2 and rows[0]["exam_score"] == 363
+    assert rows[0]["achievement_breakdown"][0]["citation"]["page"] == 21
+    assert rows[2]["unconfirmed_achievements"] == ["?"]
 
     ambiguous = dict(
         candidate,
@@ -1463,3 +1476,12 @@ def test_quota_basis_citations_match_pdf():
         for source in rule["sources"]:
             page = PdfReader(ROOT / source["document"]).pages[source["page"] - 1]
             assert normalize(source["quote"]) in normalize(page.extract_text() or "")
+
+
+def test_profile_is_not_a_confirmation_exam():
+    from app.mcp_server import olympiad_profile_matches
+
+    text = "Профиль «экономика», предмет «математика»."
+    assert olympiad_profile_matches(text, "Экономика")
+    for subject in ("математика", "экон", "", "  "):
+        assert not olympiad_profile_matches(text, subject)

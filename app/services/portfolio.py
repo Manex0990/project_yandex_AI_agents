@@ -60,7 +60,7 @@ def selected_cities(profile):
     return list(cities.values())
 
 
-def validate_portfolio(data):
+def validate_portfolio(data, *, allow_legacy=False):
     """Возвращает список нарушений схемы портфеля; пустой список — данные валидны."""
     errors = []
     if not isinstance(data, dict):
@@ -113,6 +113,11 @@ def validate_portfolio(data):
                 olympiad["result"], str
             ):
                 errors.append("олимпиада: name и result — строки")
+            if not allow_legacy and not all(
+                isinstance(olympiad.get(key), str) and olympiad[key].strip()
+                for key in ("name", "profile", "result")
+            ):
+                errors.append("Укажите название, предмет и результат олимпиады")
             for key in ("profile", "status", "exam_to_confirm"):
                 if key in olympiad and not isinstance(olympiad[key], str):
                     errors.append(f"олимпиада[{key}]: ожидалась строка")
@@ -186,7 +191,7 @@ def read_portfolio():
     if not text.strip():
         return None
     data = json.loads(text)
-    errors = validate_portfolio(data)
+    errors = validate_portfolio(data, allow_legacy=True)
     if errors:
         raise ValueError("портфель на диске не проходит схему: " + "; ".join(errors))
     return data

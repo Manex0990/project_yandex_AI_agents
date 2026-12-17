@@ -254,7 +254,49 @@ def _applicant_score(ege_scores, score_basis):
     return sum(values) / len(values)
 
 
-def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
+def _can_rank_total(program, selected, achievements, campaign, funding):
+    """Переходим от среднего к сумме только для однозначного конкурса без ДВИ."""
+    from app.mcp_server import (
+        _achievement_points,
+        competition_matches,
+        ege_subject_key,
+        entrance_rules_index,
+        normalize,
+        passing_score_rows,
+    )
+
+    university = program["university"]
+    rows = passing_score_rows(university, dict(program, funding=funding), campaign)
+    if len(rows) != 1 or not rows[0].get("source"):
+        return False
+    row = rows[0]
+    rules = [
+        rule
+        for rule in entrance_rules_index().get(
+            (university, normalize(program["direction"])), ()
+        )
+        if rule["campaign"] == campaign
+        and rule["program_code"] == row["program_code"]
+        and competition_matches(rule, funding)
+        and (not row["profile"] or rule.get("program") == row["profile"])
+    ]
+    subjects = {ege_subject_key(subject) for subject in selected}
+    if not rules or not all(
+        not (rule.get("additional_exam") or {}).get("required")
+        and any(
+            {ege_subject_key(name) for name in option["subjects"]} == subjects
+            for option in rule["subject_sets"]
+        )
+        for rule in rules
+    ):
+        return False
+    _, _, _, points = _achievement_points(university, achievements, campaign, funding)
+    return bool(points)
+
+
+def _rank_chances_batch(
+    programs, ege_scores, campaign, funding="budget", achievements=None
+):
     """Категории шансов серией MCP (rank_chances, B2.4): вызов на шкалу и балл.
 
     programs — записи каталога (со score_basis); сопоставимость шкалы,
@@ -270,6 +312,10 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
         if basis not in ("ege_per_subject", "entrance_exam_sum"):
             continue
         selected = _program_scores(program, ege_scores, campaign, funding)
+        if selected and achievements and _can_rank_total(
+            program, selected, achievements, campaign, funding
+        ):
+            basis = "entrance_exam_sum"
         score = _applicant_score(selected, basis)
         if score is not None:
             groups.setdefault((basis, score), []).append(program)
@@ -284,6 +330,11 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
                 "funding": funding,
                 "admission_status": "допущен",
                 "comparison_confirmed": True,
+                **(
+                    {"achievements": achievements}
+                    if achievements and basis == "entrance_exam_sum"
+                    else {}
+                ),
             }
             for program in group
         ]
@@ -341,16 +392,7 @@ def _rank_chances_batch(programs, ege_scores, campaign, funding="budget"):
                 result.get("program"),
                 result.get("direction"),
             )
-            ranking[key] = {
-                "category": result.get("category"),
-                "status": result.get("status"),
-                "reason": result.get("reason"),
-                "average_score": result.get("average_score"),
-                "year": result.get("year"),
-                "delta": result.get("delta"),
-                "source": result.get("source"),
-                "caveats": result.get("caveats"),
-            }
+            ranking[key] = result
     return ranking, calls_used
 
 
@@ -656,7 +698,13 @@ def _chat_funding_block(portfolio, filters, funding):
             if campaign_match:
                 campaign = int(campaign_match.group(0))
             funding = funding or "budget"
-            ranks, _ = _rank_chances_batch(programs, ege_scores, campaign, funding)
+            ranks, _ = _rank_chances_batch(
+                programs,
+                ege_scores,
+                campaign,
+                funding,
+                achievements=portfolio.get("individual_achievements"),
+            )
             if ranks:
                 block += "\n\nrank_chances → " + json.dumps(
                     list(ranks.values()), ensure_ascii=False
@@ -1658,7 +1706,9 @@ def admission_routes(intent, profile, universities=None):
     achievements = list(profile.get("individual_achievements") or [])
     grounds = [str(ground).lower() for ground in profile.get("declared_grounds") or ()]
     olympiads = [
-        item for item in profile.get("olympiads") or () if isinstance(item, dict)
+        item
+        for item in profile.get("olympiads") or ()
+        if isinstance(item, dict) and (item.get("profile") or "").strip()
     ]
     options = []
 
@@ -1743,6 +1793,9 @@ def admission_routes(intent, profile, universities=None):
 
     if intent == "bvi":
         kept, conflicts = candidates(with_subjects=False)
+        if not olympiads:
+            notices.append("Для БВИ укажите предмет олимпиады в портфеле")
+            kept = []
         for program in kept:
             key = (
                 program.get("university"),
@@ -1759,9 +1812,8 @@ def admission_routes(intent, profile, universities=None):
                 conditions = "конфликт источников — обе ссылки сохранены; " + conditions
             grounds_note = "; ".join(
                 f"{item.get('name')} ({item.get('result')}), "
-                f"испытание: {item['exam_to_confirm']}"
+                f"профиль: {item['profile']}"
                 for item in olympiads
-                if item.get("exam_to_confirm")
             )
             if grounds_note:
                 conditions += f". Основание: {grounds_note}"
@@ -1801,6 +1853,7 @@ def admission_routes(intent, profile, universities=None):
                 ege_scores,
                 campaign,
                 funding,
+                achievements=achievements,
             )
             calls.extend(["rank_chances"] * rank_calls)
             for program, job in zip(kept, jobs):

@@ -231,7 +231,7 @@ def test_a16_full_match_ranks_chances(monkeypatch):
             for job in jobs
         ]
 
-    def fake_rank_batch(programs, ege_scores, campaign, funding):
+    def fake_rank_batch(programs, ege_scores, campaign, funding, achievements=None):
         return {
             (p["university"], p["program"], p["direction"]): {
                 "category": "надёжные",
@@ -312,11 +312,13 @@ def test_a17_multiple_olympiads_variants(monkeypatch, tmp_path):
         {
             "name": "Технологическая олимпиада",
             "result": "победитель",
+            "profile": "информатика",
             "exam_to_confirm": "информатика",
         },
         {
             "name": "Олимпиада РАНХиГС",
             "result": "победитель",
+            "profile": "экономика",
             "exam_to_confirm": "обществознание",
         },
     ]
@@ -655,10 +657,12 @@ def test_rank_batch_groups_scales_and_scores(monkeypatch):
         },
     ]
     ranks, calls_used = orchestrator._rank_chances_batch(
-        programs, {"математика": 90, "русский язык": 70}, 2026, "budget"
+        programs, {"математика": 90, "русский язык": 70}, 2026, "budget", ["gto"]
     )
     assert calls_used == 2
     by_basis = {item[1]["score_basis"]: item[1] for item in captured["items"]}
+    assert by_basis["entrance_exam_sum"]["candidates"][0]["achievements"] == ["gto"]
+    assert "achievements" not in by_basis["ege_per_subject"]["candidates"][0]
     assert by_basis["entrance_exam_sum"]["score"] == 160
     assert by_basis["ege_per_subject"]["score"] == 80
     candidate = by_basis["entrance_exam_sum"]["candidates"][0]
@@ -710,7 +714,7 @@ def test_full_match_ranks_by_history(monkeypatch, tmp_path):
             for job in jobs
         ]
 
-    def fake_rank_batch(programs, ege_scores, campaign, funding):
+    def fake_rank_batch(programs, ege_scores, campaign, funding, achievements=None):
         return {
             (p["university"], p["program"], p["direction"]): {
                 "category": "надёжные",
@@ -744,7 +748,7 @@ def test_tool_block_includes_rank_chances(monkeypatch):
     monkeypatch.setattr(
         orchestrator,
         "_rank_chances_batch",
-        lambda programs, ege_scores, campaign, funding: (
+        lambda programs, ege_scores, campaign, funding, achievements=None: (
             {
                 ("Тестовый вуз", "Прикладная информатика", "информатика"): {
                     "category": "средние",
@@ -1387,7 +1391,9 @@ def test_multi_city_search_for_chat_and_cards(monkeypatch):
     monkeypatch.setattr(
         orchestrator, "_calc_score_batch", lambda jobs: [{} for _ in jobs]
     )
-    monkeypatch.setattr(orchestrator, "_rank_chances_batch", lambda *args: ({}, 0))
+    monkeypatch.setattr(
+        orchestrator, "_rank_chances_batch", lambda *args, **kwargs: ({}, 0)
+    )
     profile = {"cities": ["Москва", " Казань ", "москва", ""], "city": "Томск"}
     _, programs, _ = orchestrator._tool_data_block(json.dumps(profile))
     assert [row["city"] for row in programs] == ["Москва", "Казань"]
@@ -1515,7 +1521,7 @@ def test_funding_separates_search_score_and_ranking(monkeypatch, profile, modes)
         calls.extend(("score", j["funding"]) for j in jobs)
         return [{"status": "ok", "total_score": 86} for j in jobs]
 
-    def rank(programs, scores, campaign, funding):
+    def rank(programs, scores, campaign, funding, achievements=None):
         calls.append(("rank", funding))
         return {}, 1
 
@@ -1533,3 +1539,35 @@ def test_funding_separates_search_score_and_ranking(monkeypatch, profile, modes)
     calls.clear()
     orchestrator._tool_data_block(json.dumps(profile))
     assert [v for k, v in calls if k == "rank"] == modes
+
+
+def test_achievement_ranking_for_unique_competition(monkeypatch):
+    from app import mcp_server as mcp
+
+    program = next(
+        p
+        for p in mcp.read_catalog()
+        if p["university"] == "Санкт-Петербургский государственный университет"
+        and p["direction"] == "География"
+        and not p["program"]
+    )
+    monkeypatch.setattr(
+        orchestrator, "_find_programs", lambda **kw: {"programs": [program]}
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_mcp_calls",
+        lambda items: [getattr(mcp, tool)(**args) for tool, args in items],
+    )
+    profile = {
+        "ege_scores": {"География": 75, "Математика": 70, "Русский язык": 70},
+        "individual_achievements": ["Золотой знак ГТО"],
+        "budget": True,
+    }
+    option = orchestrator.admission_routes("full_match", profile)["options"][0]
+    rank = option["ranking"]
+    assert option["score"]["total"] == rank["score"] == 225
+    assert rank["passing_score"] == 220 and rank["category"] == "надёжные"
+    assert rank["delta"] == 5 and rank["achievement_score"] == 10
+    block = orchestrator._tool_data_block(json.dumps(profile))
+    assert "passing_score_2026" in str(block)

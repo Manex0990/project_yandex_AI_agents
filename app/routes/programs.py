@@ -74,6 +74,13 @@ def _option_to_card(option):
     if score.get("total") is not None:
         conditions.append(f"Расчёт баллов (ЕГЭ и ИД): {score['total']}")
 
+    rank = option.get("ranking") or {}
+    if rank.get("basis") == "passing_score_2026" and rank.get("achievement_score"):
+        conditions.append(
+            f"Прибавка за ИД в оценке шансов — {rank['achievement_score']}. "
+            f"Проходной балл за {rank['year']} год — {rank['passing_score']}."
+        )
+
     sources = []
     seen_urls = set()
     for url in option.get("sources") or []:
@@ -113,11 +120,12 @@ def _sort_cards(cards):
 
 
 def _bvi_notes(profile):
-    """Проверяем название и вид диплома. Прочие условия требуют сверки."""
+    """Проверяем название, профиль и вид диплома. Прочие условия требуют сверки."""
     from app.mcp_server import (
         condition_diploma,
         normalize,
         olympiad_key,
+        olympiad_profile_matches,
         read_olympiads,
     )
 
@@ -134,8 +142,9 @@ def _bvi_notes(profile):
         result = results.get(normalize(item.get("result") or ""))
         name = olympiad_key(item.get("name") or "").replace("„", '"').replace("“", '"')
         name = re.sub(r"^олимпиада(?: школьников)?\s+", "", name).strip('" ')
-        if result and name:
-            diplomas.add((name, result))
+        subject = normalize(item.get("profile") or "")
+        if result and name and subject:
+            diplomas.add((name, result, subject))
     if not diplomas:
         return {}
     year = re.search(r"20\d{2}", str(profile.get("campaign") or ""))
@@ -147,7 +156,10 @@ def _bvi_notes(profile):
         condition = olympiad_key(row["condition"])
         allowed = condition_diploma(condition)
         if not any(
-            allowed[result] and f'"{name}"' in condition for name, result in diplomas
+            allowed[result]
+            and f'"{name}"' in condition
+            and olympiad_profile_matches(condition, subject)
+            for name, result, subject in diplomas
         ):
             continue
         key = (row["university"], row["program"])
