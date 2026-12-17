@@ -377,6 +377,9 @@ def test_portfolio_switches_from_first_edit_to_overview(client, isolated_memory)
     profile["city"] = "Москва"
     profile["olympiads"] = [{"name": "Олимпиада по физике", "result": "Призёр"}]
     response = client.post("/portfolio", json={"portfolio": profile, "confirmed": True})
+    assert response.status_code == 400
+    profile["olympiads"][0]["profile"] = "физика"
+    response = client.post("/portfolio", json={"portfolio": profile, "confirmed": True})
     assert response.status_code == 200
     html = client.get("/portfolio").get_data(as_text=True)
     assert 'id="portfolio-editor" data-mode="view"' in html
@@ -385,7 +388,7 @@ def test_portfolio_switches_from_first_edit_to_overview(client, isolated_memory)
     assert "<dd>Прикладная информатика</dd>" in html
     assert "<dd>Москва, Казань</dd>" in html
     assert html.count('class="city-choice"') == 2
-    assert "<span>Олимпиада по физике</span>" in html
+    assert "<span>Олимпиада по физике · физика</span>" in html
     assert "Заполните профиль" not in html
 
 
@@ -840,18 +843,24 @@ def test_bvi_note_does_not_change_general_chance(monkeypatch):
         orchestrator, "admission_routes", lambda *_: {"options": [option]}
     )
     profile = {"olympiads": [{"name": "Шаг в Будущее", "result": "Призер"}]}
+    assert not programs._bvi_notes(profile)
+    profile["olympiads"][0]["profile"] = "история"
+    assert not programs._bvi_notes(profile)
+    profile["olympiads"][0]["profile"] = "математика"
     card = programs._selection(profile)["programs"][0]
     assert card["category"] == "bvi_possible"
     assert card["chance"] == "амбициозные"
     assert "75 баллов" in card["bvi_notes"][0]["text"]
     assert any(url.endswith("#page=87") for url in card["bvi_notes"][0]["links"])
     for name in ("Олимпиада школьников «Шаг в будущее»", '"Шаг в будущее"'):
-        diploma = {"name": name, "result": "Призёр"}
+        diploma = {"name": name, "profile": "математика", "result": "Призёр"}
         assert programs._bvi_notes({"olympiads": [diploma]}) == programs._bvi_notes(
             profile
         )
     for name, result in [("Шаг", "Призёр"), ("Шаг в будущее", "Участник")]:
-        other = {"olympiads": [{"name": name, "result": result}]}
+        other = {
+            "olympiads": [{"name": name, "profile": "математика", "result": result}]
+        }
         assert programs._selection(other)["programs"][0]["category"] == "ambitious"
     assert not programs._bvi_notes({**profile, "campaign": 2025})
     assert not programs._selection({})["programs"][0]["bvi_notes"]

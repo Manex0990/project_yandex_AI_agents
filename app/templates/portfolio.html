@@ -158,7 +158,7 @@
             <div class="view-only">
                 {% for item in portfolio.olympiads or [] %}
                 <div class="param-row">
-                    <span>{{ item.name }}</span>
+                    <span>{{ item.name }} · {{ item.profile or "Укажите предмет" }}</span>
                     <strong>{{ item.result }}</strong>
                 </div>
                 {% else %}
@@ -171,6 +171,8 @@
                     <div class="form-row" data-olympiad-row data-original-index="{{ loop.index0 }}">
                         <input type="text" class="olympiad-name" value="{{ item.name }}"
                                placeholder="Название" aria-label="Название олимпиады">
+                        <input type="text" class="olympiad-profile" value="{{ item.profile or '' }}"
+                               placeholder="Предмет" aria-label="Предмет олимпиады" required>
                         <input type="text" class="olympiad-result" value="{{ item.result }}"
                                placeholder="Результат" aria-label="Результат олимпиады">
                         <button type="button" class="btn btn-sm btn-pill-outline remove-row"

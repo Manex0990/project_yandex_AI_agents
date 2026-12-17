@@ -212,6 +212,12 @@ document.addEventListener("DOMContentLoaded", () => {
             })
         );
         row.appendChild(
+            createInput("olympiad-profile", "Предмет", "text", {
+                "aria-label": "Предмет олимпиады",
+                required: "required",
+            })
+        );
+        row.appendChild(
             createInput("olympiad-result", "Результат", "text", {
                 "aria-label": "Результат олимпиады",
             })
@@ -273,7 +279,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const name = (nameEl ? nameEl.value : "").trim();
             const result = (resultEl ? resultEl.value : "").trim();
             const saved = base.olympiads?.[row.dataset.originalIndex];
-            if (name && result) olympiads.push({ ...saved, name, result });
+            const profile = row.querySelector(".olympiad-profile").value.trim();
+            const unchanged = saved && saved.name === name && saved.profile === profile;
+            olympiads.push({ ...(unchanged ? saved : {}), name, profile, result });
         });
         const cities = addCities();
         const directionEl = document.getElementById("portfolio-direction");
@@ -338,6 +346,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (savePortfolioBtn) {
         savePortfolioBtn.addEventListener("click", async () => {
+            for (const field of document.querySelectorAll("[data-olympiad-row] input")) {
+                if (!field.value.trim()) {
+                    setPortfolioStatus("Укажите название, предмет и результат олимпиады.", true);
+                    field.focus();
+                    return;
+                }
+            }
             const result = await postConfirmed(
                 savePortfolioBtn.dataset.endpoint || "/portfolio",
                 { portfolio: collectPortfolio(), actor: "web" },

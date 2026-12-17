@@ -244,3 +244,15 @@ def test_m15_profile_extended_between_messages(monkeypatch, tmp_path):
     # запись без подтверждения отклоняется
     with pytest.raises(ConfirmationRequired):
         portfolio.update_portfolio_fields({"campaign": "приём 2028"})
+
+
+def test_legacy_olympiad_requires_profile_on_save(monkeypatch, tmp_path):
+    path = tmp_path / "legacy.json"
+    monkeypatch.setattr(portfolio, "PORTFOLIO_PATH", path)
+    data = portfolio_example()
+    data["olympiads"][0].pop("profile")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert portfolio.read_portfolio() == data
+    assert validate_portfolio(data)
+    data["olympiads"][0]["profile"] = "  "
+    assert validate_portfolio(data)
